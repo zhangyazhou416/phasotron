@@ -2,10 +2,12 @@
 # archive writer of the I/O layer; nothing else here needs to know about files.
 
 set(PHASOTRON_OPS_SOURCES
+    convolve.cpp
     detect.cpp
     fft.cpp
     fold.cpp
     registry.cpp
+    response.cpp
     unpack.cpp
     write.cpp
 )

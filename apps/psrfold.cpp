@@ -1,9 +1,9 @@
 // psrfold: fold search-mode data into a PSRFITS archive, the way dspsr does.
 //
-//   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] -o ARCHIVE [options] FILE
+//   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] [-D DM] -o ARCHIVE [options] FILE
 //
-// The smallest front end there is: it says "fold, then write" and leaves the rest to the
-// planner, which puts in whatever the input needs first, such as unpacking it, and detecting
+// The smallest front end there is: it says "dedisperse, fold, then write" and leaves the rest to
+// the planner, which puts in whatever the input needs first, such as unpacking it, and detecting
 // it when it holds voltages. FILE is PSRFITS search-mode data or a DADA file.
 
 #include "phasotron/io/file_source.hpp"
@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <getopt.h>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -37,6 +38,8 @@ void usage(const char* name) {
                  "\n"
                  "  -b NBIN         phase bins per period\n"
                  "  -c SECONDS      period to fold with, unless -E is given\n"
+                 "  -D DM           coherently dedisperse voltages with this dispersion measure, in\n"
+                 "                  pc/cm^3, before they are detected; 0 for none, as with dspsr's -D\n"
                  "  -E FILE         fold with a polyco file instead of a period\n"
                  "  -cepoch EPOCH    time of phase zero, an MJD or the start of the data (start);\n"
                  "                  MJD 0 unless given, as with dspsr's -c alone\n"
@@ -71,6 +74,7 @@ int main(int argc, char** argv) {
     std::string bins;
     std::string period;
     std::string polyco;
+    std::string dispersion;
     std::string reference_epoch;
     std::string subint;
     std::string subint_epoch;
@@ -89,10 +93,11 @@ int main(int argc, char** argv) {
         {"print-plan", no_argument, nullptr, 1002},   {nullptr, 0, nullptr, 0},
     };
     int taken = 0;
-    while ((taken = getopt_long_only(argc, argv, "b:c:E:L:o:Ohv", options, nullptr)) != -1) {
+    while ((taken = getopt_long_only(argc, argv, "b:c:D:E:L:o:Ohv", options, nullptr)) != -1) {
         switch (taken) {
             case 'b': bins = optarg; break;
             case 'c': period = optarg; break;
+            case 'D': dispersion = optarg; break;
             case 'E': polyco = optarg; break;
             case 'L': subint = optarg; break;
             case 'o': output = optarg; break;
@@ -114,6 +119,27 @@ int main(int argc, char** argv) {
 
     try {
         std::unique_ptr<Source> source = phasotron::io::open_file_source(argv[optind]);
+
+        // A dispersion measure of zero is dspsr's way of saying that nothing is to be dedispersed.
+        double dm = 0.0;
+        if (!dispersion.empty()) {
+            try {
+                std::size_t used = 0;
+                dm = std::stod(dispersion, &used);
+                if (used != dispersion.size()) {
+                    throw std::invalid_argument("trailing characters");
+                }
+            } catch (const std::exception&) {
+                throw Error(phasotron::ErrorCode::InvalidArgument,
+                            "-D needs a dispersion measure, such as 12.45, got '" + dispersion + "'");
+            }
+            // Powers cannot be dedispersed coherently: the delays within a channel are gone.
+            if (dm != 0.0 && phasotron::is_detected(source->observation().state)) {
+                throw Error(phasotron::ErrorCode::InvalidArgument,
+                            "-D needs voltages to dedisperse, but the file holds detected samples; the incoherent "
+                            "dedispersion of dspsr's -K is not implemented yet");
+            }
+        }
 
         Params fold{{"nbin", bins}, {"subint", subint.empty() ? "60" : subint}};
         if (polyco.empty()) {
@@ -147,6 +173,9 @@ int main(int argc, char** argv) {
         const double length = std::stod(fold.at("subint"), &used);
         write["Lmin"] = minimum.empty() ? std::to_string(0.1 * length) : minimum;
         Flow flow;
+        if (dm != 0.0) {
+            flow.add("dedisperse", Params{{"dm", dispersion}});
+        }
         flow.add("fold", fold);
         flow.add("write", write);
 

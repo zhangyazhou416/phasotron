@@ -1013,7 +1013,29 @@ void test_registry() {
     testkit::section("registry: parameters");
     NodeRegistry nodes;
     phasotron::register_builtin_nodes(nodes);
-    CHECK(nodes.kinds() == std::vector<std::string>({"detect", "fold", "unpack", "write"}));
+    CHECK(nodes.kinds() == std::vector<std::string>({"dedisperse", "detect", "fold", "unpack", "write"}));
+
+    // dedisperse: the dispersion measure says how long the FFT has to be, and nfft can say instead.
+    {
+        Observation baseband;
+        baseband.rate_hz = 1e6;
+        baseband.centre_frequency_mhz = 1420.0;
+        baseband.bandwidth_mhz = -1.0;
+        SignalType voltages;
+        voltages.domain = Domain::Baseband;
+        voltages.dtype = phasotron::DType::Float32;
+        voltages.nbit = 32;
+        voltages.npol = 2;
+        voltages.ndim = 2;
+        const Contract chosen = nodes.create("dedisperse", Params{{"dm", "10"}}, "dedisperse#1")->contract(voltages, baseband);
+        CHECK(chosen.lookback == 224 && chosen.alignment == 224);
+        CHECK(chosen.out == voltages);
+        CHECK(baseband.dispersion_measure == 10.0);
+        Observation other = baseband;
+        const Contract given = nodes.create("dedisperse", Params{{"dm", "10"}, {"nfft", "512"}}, "dedisperse#1")
+                                   ->contract(voltages, other);
+        CHECK(given.lookback == 480 && std::fabs(given.delay - 464e-6) < 1e-15);
+    }
 
     PsrfitsSearchSource source(kData + "search_8bit_1pol.fits");
     Observation meta = source.observation();

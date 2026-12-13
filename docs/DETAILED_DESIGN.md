@@ -874,6 +874,28 @@ for each valid block:
 
 `Response` 提供 `operate(float* spectrum, poln, ichan)`；`PlasmaResponse` 负责按 `centre_frequency/bandwidth/Doppler_shift` 生成每通道频率网格。
 
+实现（`include/phasotron/ops/{convolve,response}.hpp`、`src/ops/{convolve,response}.cpp`）与上文的差别：
+
+- 几何：信号按 `nfft` 个样本切成段，段的起点在流里固定，相隔 `step = nfft − before − after`；每段留下中间的 `step` 个输出，
+  前 `before` 个、后 `after` 个被段的回卷污染。输出 `j` 是 `back·step − after` 个样本之前的卷积；`after` 不超过一个 `step` 时
+  `back = 1`，更长时段的起点再往前挪整数个 `step`。契约：`alignment` = step，`lookback` = back·step，`ratio` = 1，
+  `delay` = (back·step − after)/rate。窗口从 step 的倍数处开始，段就落在与 dspsr 相同的地方：结果与作业跨度无关，
+  也与 dspsr 逐样本相同。若按上表「lookback = nfft − step」做，每个窗口还要向前多读 step − 1 个样本，运行时没有这个机制，
+  所以改为把输出延迟，代价是流的末尾有 back·step − after 个样本得不到输出。
+- 权重：`Recompute`。FFT 把一段的样本混在一起，所以一个输出依赖它那一段的全部样本：段里有无效样本，或段伸到流的尽头之外，
+  整块输出的权重为 0；流开头 back 个段的段首都是补出来的零，前 back·step 个输出因此无效。有效范围与 dspsr 的输出范围相同：
+  从 `after` 个样本处起，到最后一个完整的段为止。
+- 增益：单位。dspsr 的两个变换都不归一，它只把响应除以 √nfft，电压因此大了 √nfft 倍（实测 nfft = 256 时 16 倍，1024 时 32 倍）；
+  Phasotron 的逆变换乘 1/nfft。
+- `nfft`：dspsr 的 `optimal_fft_length`（`optimize_fft.c`）。先取大于 before + after 的最短 2 的幂，再逐次加倍，直到
+  `n·ln n/(n − before − after)` 不再下降；`nfft` 参数可以直接指定，响应也可以只对某个长度有定义（`Response::nfft()`）。
+- `Response` 说的是「每个通道、每个 FFT bin 乘什么」。`build(input, channel, nfft, values)` 把它的因子乘进 `values`；bin `k` 对应
+  偏离通道中心 `k·chanwidth/nfft` MHz，从 `k = nfft/2` 起为负，即复数信号的 FFT 出来的次序（dspsr 靠 `swap_as_needed` 换成这个次序）。
+  `impulse()` 给出冲激响应在中心时刻前后各伸多远（dspsr 的 impulse_neg、impulse_pos），`rewrite()` 改写元数据。
+  几个响应相乘就是各自的因子相乘；`dedisperse(dm, [nfft])` 就是带一个 `Dedispersion` 的 `convolve`。
+- 只收复数电压（`ndim = 2`）。Nyquist 输入（`frc1d`/`bcc1d`，每段 `2·nfft` 个实样本）、时域/频域加窗、`passband`、`zero_DM` 待实现。
+- `process()` 每次调用自己开一段暂存（两个长 `nfft` 的复数数组），可以在多个线程里同时跑；核在 `contract()` 里按输入建好。
+
 ### 5.4 Filterbank
 
 - 输入：单通道（或已通道化的多通道）基带；输出 `nchan_out` 个通道。
@@ -903,6 +925,12 @@ for each valid block:
 - `SampleDelay`：非相干去除通道间延迟；整数样本 `floor(delay+0.5)` 移位，残差分数延迟在相干路径由 `Dedispersion` 响应处理；检测数据路径只做整数移位并记录残余 smearing。
 - `Derotation`：相位相干 Faraday 去旋转，v1 可选（`--derotate --rm`），默认关闭；依赖 `Analytic` 输入。
 - `-K` 与 `-D` 的关系：`-D` 设 DM；若输入是基带且 DM≠0，`coherent_dedispersion=true`；若输入已检测，相干路径关闭；`-K` 额外插入 `SampleDelay`。
+
+实现：`Dedispersion : Response`（`include/phasotron/ops/response.hpp`）。相位照搬 `build_compute`：`coeff·f²/(c + f)`，
+`coeff = −sign·2π·(1e6·DM/2.41e-4)/c²`，`sign` 取带宽的符号，`c` 是通道中心频率，`f` 是偏离它的频率（MHz）。dspsr 先把相位舍成 float
+再取 `polar`，这里全程用 double。冲激响应的长度照搬 `PlasmaResponse::smearing_samples`：最低的那个通道在半个通道宽度上的色散时延，
+在中心时刻前后各算一次，加 10% 向上取整；超过 dspsr 的上限（16M 个样本按通道数均摊）时报错。输出以通道中心的到达时刻为时间轴，
+通道之间的延迟没有动：`SampleDelay`（`-K`）与 `Derotation` 待实现。
 
 ### 5.7 Apodization
 
@@ -1257,6 +1285,9 @@ struct BlockMeta {
 - 每个算子按自己的 `input_overlap` 读取前置样本，输出有效区仍为 `[start, start+ndat)`；
 - Fold 只折叠有效区，避免重叠样本重复计数。
 
+实现说明：上表的 `overlap_after` 没有实现，`overlap_before` 就是节点契约里的 `lookback`（PROCESSING_FLOW §6.2）。dspsr 的卷积输出要读到
+输出之后 before 个样本；Phasotron 把输出延迟 step − after 个样本，只靠 `lookback` 就够，流的末尾因此少 step − after 个样本的输出（§5.3）。
+
 ### 8.3 单线程参考实现
 
 ```cpp
@@ -1339,9 +1370,11 @@ class Runtime {
 **删除/限制**：`-a` 仅接受 PSRFITS；`-j/-J` 报错；`-Y` 接受并忽略；`--skz_config` 支持文档化子集。
 
 实现（`apps/psrfold.cpp`）：最薄的前端，只说「折叠，然后写出」，其余交给规划器，由它按输入补上缺的节点（PSRFITS search
-输入会被补上 `unpack`；DADA 基带文件再补上默认形态的 `detect`）。已实现 `-b`、`-c`、`-E`、`-cepoch`、`-L`、`-Lepoch`、`-Lmin`、`-o`、`-O`、`--float32`、
+输入会被补上 `unpack`；DADA 基带文件再补上默认形态的 `detect`）。已实现 `-b`、`-c`、`-D`、`-E`、`-cepoch`、`-L`、`-Lepoch`、`-Lmin`、`-o`、`-O`、`--float32`、
 `--print-plan`、`-v`；`-L` 默认 60 s，`-Lmin` 默认 `-L` 的十分之一，与 dspsr 相同。`-cepoch` 与 `-Lepoch` 接受 MJD
-（`Mjd::parse` 按书写的数字读）或 `start`（数据的起点），同 dspsr 的拼法。用 `getopt_long_only`，
+（`Mjd::parse` 按书写的数字读）或 `start`（数据的起点），同 dspsr 的拼法。`-D DM` 在折叠前放一个 `dedisperse(dm=DM)`，
+规划器补上解包和检测；`-D 0` 什么都不放；检测后的数据没有相位可去，报错并说明 `-K` 未实现。dspsr 对基带输入默认就做相干消色散，
+不带 `-D` 时报 DM unknown；Phasotron 只在给了 `-D` 时才做。用 `getopt_long_only`，
 `-cepoch`、`-Lepoch` 这类拼在一起的长选项照 dspsr 的拼写接受。其余选项随卷积族和 `--flow` 解析器来。
 
 ### 9.2 `psrfil`

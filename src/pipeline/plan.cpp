@@ -300,8 +300,8 @@ std::string Plan::describe() const {
     out << "plan:  job = " << job_span_ << " src samples, lookback = " << lookback_
         << " src samples\n";
     out << " #" << pad("", 2) << pad("node", node_width) << pad("in -> out", type_width)
-        << pad("lookback", 9) << pad("ratio", 7) << pad("window", 9) << pad("span", 10)
-        << "weights\n";
+        << pad("lookback", 9) << pad("ratio", 7) << pad("delay us", 10) << pad("window", 9)
+        << pad("span", 10) << "weights\n";
     for (std::size_t i = 0; i < stages_.size(); ++i) {
         const Stage& stage = stages_[i];
         const std::string types = to_string(stage.in_type) + " -> " + to_string(stage.out_type);
@@ -311,8 +311,12 @@ std::string Plan::describe() const {
             out << pad(types, type_width) << (stage.reduce ? "reduce" : "sink") << '\n';
             continue;
         }
+        // How far the output of the stage lags the source, delays of the stages before it included.
+        std::ostringstream delay;
+        delay << stage.delay * 1e6;
         out << pad(types, type_width) << pad(std::to_string(stage.contract.lookback), 9)
             << pad(to_string(stage.contract.ratio), 7)
+            << pad(delay.str(), 10)
             << pad(std::to_string(stage.window_capacity), 9)
             << pad(std::to_string(stage.span_capacity), 10);
         switch (stage.contract.weights) {

@@ -109,14 +109,15 @@ Signal output_window(Plan::Stage& stage) {
 }
 
 //! Time at which the first valid output sample starts. Output j lines up with input j*q/p, and
-//! the whole output lags its input by the delay of the stage.
+//! the output of this stage lags its input by the delay of the stage.
 Mjd output_epoch(const Signal& feed, const Plan::Stage& stage, std::uint64_t first_output) {
     const Rational& ratio = stage.contract.ratio;
     const std::uint64_t first_input = first_output * ratio.q / ratio.p;
+    // The input already carries the delays of the stages before this one in its epoch.
     const double seconds =
         (static_cast<double>(first_input) - static_cast<double>(feed.window.begin)) /
             feed.sample_rate_hz() -
-        stage.delay;
+        stage.contract.delay;
     return feed.epoch.add_seconds(seconds);
 }
 

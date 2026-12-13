@@ -1,7 +1,9 @@
 #include "phasotron/ops/registry.hpp"
 
+#include "phasotron/ops/convolve.hpp"
 #include "phasotron/ops/detect.hpp"
 #include "phasotron/ops/fold.hpp"
+#include "phasotron/ops/response.hpp"
 #include "phasotron/ops/unpack.hpp"
 #include "phasotron/ops/write.hpp"
 #include "phasotron/predict/polyco.hpp"
@@ -50,6 +52,15 @@ void register_builtin_nodes(NodeRegistry& registry) {
                                         {"intensity", "ppqq", "pp", "qq", "power", "coherence", "stokes"},
                                         "coherence", id);
         return std::unique_ptr<Node>(new Detect(detect_mode(mode), id));
+    });
+    // Coherent dedispersion: the convolution with the dedispersion response.
+    registry.add("dedisperse", [](const Params& params, const std::string& id) {
+        const double dm = require_double(params, "dm", id);
+        if (dm == 0.0) {
+            throw Error(ErrorCode::InvalidArgument, id + ": dm=0 would leave the signal as it is; leave the node out");
+        }
+        const std::uint64_t nfft = params.count("nfft") != 0 ? require_uint(params, "nfft", id) : 0;
+        return std::unique_ptr<Node>(new Convolve({std::make_shared<const Dedispersion>(dm)}, nfft, id));
     });
     registry.add("fold", [](const Params& params, const std::string& id) {
         Fold::Schedule schedule;

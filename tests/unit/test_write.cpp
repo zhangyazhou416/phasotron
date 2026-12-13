@@ -2,9 +2,10 @@
 //
 // The closed-form cases fold a stream of which every bin's mean can be written down beforehand,
 // so that every value of the archive can be too. The dspsr cases fold the two 8-bit search-mode
-// fixtures exactly as old dspsr folded them into tests/data/psrfits/dspsr_8bit_*.ar, and the
-// DADA baseband fixture as it folded that into tests/data/dada/dspsr_baseband_2pol.ar, and
-// compare the archives value by value.
+// fixtures exactly as old dspsr folded them into tests/data/psrfits/dspsr_8bit_*.ar, the DADA
+// baseband fixture as it folded that into tests/data/dada/dspsr_baseband_2pol.ar, and two cuts
+// of that fixture with their dispersion taken out coherently, as it folded those into
+// dspsr_dedispersed_dm*.ar, and compare the archives value by value.
 
 #include "check.hpp"
 #include "series.hpp"
@@ -31,6 +32,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
@@ -254,15 +256,19 @@ private:
     int status_ = 0;
 };
 
-//! Fold `source` into the archive at `path` through a flow of the registered nodes: fold, then
-//! write with `extra` added to its parameters. Returns the plan, to look at its stages.
+//! Fold `source` into the archive at `path` through a flow of the registered nodes: the nodes of
+//! `before`, if any, then fold, then write with `extra` added to its parameters. Returns the plan,
+//! to look at its stages.
 std::unique_ptr<Plan> fold_to(phasotron::Source& source, const Params& fold, const std::string& path,
-                              Params extra = {}) {
+                              Params extra = {}, std::vector<std::pair<std::string, Params>> before = {}) {
     NodeRegistry nodes;
     phasotron::register_builtin_nodes(nodes);
     Planner planner;
     phasotron::register_default_converters(planner);
     Flow flow;
+    for (const auto& node : before) {
+        flow.add(node.first, node.second);
+    }
     flow.add("fold", fold);
     Params write{{"file", path}, {"overwrite", "1"}, {"command", "psrfold test"}};
     write.insert(extra.begin(), extra.end());
@@ -810,6 +816,103 @@ void test_dspsr_dada() {
     CHECK(mine.doubles("OFFS_SUB") == std::vector<double>({0.032768}));
 }
 
+//! What the first `samples` samples of the DADA baseband fixture are in a file of their own,
+//! header included.
+std::string cut_of_fixture(const std::string& path, std::uint64_t samples) {
+    std::ifstream in(kData + "dada/baseband_2pol.dada", std::ios::binary);
+    constexpr std::uint64_t header = 4096;
+    std::vector<char> bytes(static_cast<std::size_t>(header + 4 * samples));
+    in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    CHECK(in.gcount() == static_cast<std::streamsize>(bytes.size()));
+    std::ofstream out(path, std::ios::binary);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    return path;
+}
+
+//! Fold a cut of the DADA baseband fixture with its dispersion taken out coherently, as dspsr did
+//! for its reference archive: dspsr -D DM -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A.
+//! Both make the same valid samples of such a cut, `samples` long, a whole number of the
+//! convolution's segments: from `after` us, the first sample whose whole impulse response lies in
+//! the stream, to the end of the last segment that does. `nfft` is the length of FFT dspsr's rule
+//! picks, and `valid` how many samples of the `span` of the sub-integration are worth something.
+void check_dedispersed(const char* dm, std::uint64_t samples, std::uint64_t nfft, std::uint64_t valid,
+                       std::uint64_t span) {
+    const std::string reference = kData + "dada/dspsr_dedispersed_dm" + dm + ".ar";
+    const std::string cut = cut_of_fixture((kDirectory / ("cut_dm" + std::string(dm) + ".dada")).string(), samples);
+    const std::string path = (kDirectory / ("dspsr_dedispersed_dm" + std::string(dm) + ".ar")).string();
+    DadaFileSource source(cut);
+    const std::unique_ptr<Plan> plan = fold_to(
+        source, Params{{"nbin", "64"}, {"period", "0.002048"}, {"epoch", "58000.125"}, {"subint", "1"}}, path,
+        Params{{"Lmin", "0.01"}}, {{"dedisperse", Params{{"dm", dm}}}});
+    // The voltages are unpacked, dedispersed, detected and folded.
+    CHECK(plan->stages().size() == 5);
+    CHECK(plan->stages()[0].kind == "unpack" && plan->stages()[1].kind == "dedisperse");
+    CHECK(plan->stages()[2].kind == "detect" && plan->stages()[2].auto_inserted);
+
+    Archive mine(path);
+    Archive theirs(reference);
+    CHECK(mine.go("SUBINT"));
+    CHECK(theirs.go("SUBINT"));
+    CHECK(mine.rows() == 1);
+    CHECK(theirs.rows() == 1);
+    CHECK(mine.text("POL_TYPE") == "AABBCRCI" && theirs.text("POL_TYPE") == "AABBCRCI");
+    CHECK(mine.integer("NPOL") == 4);
+    CHECK(mine.integer("NBIN") == 64);
+    CHECK(mine.columns() == theirs.columns());
+    CHECK(mine.real("DM") == std::stod(dm));
+
+    // The four profiles in 16 bits: the same, give or take one step where the rounding of two
+    // FFT libraries puts a sum on the other side of an edge.
+    const std::vector<short> here = mine.shorts("DATA");
+    const std::vector<short> there = theirs.shorts("DATA");
+    CHECK(here.size() == 256u && there.size() == 256u);
+    std::size_t apart = 0;
+    int furthest = 0;
+    for (std::size_t k = 0; k < here.size() && k < there.size(); ++k) {
+        const int steps = std::abs(static_cast<int>(here[k]) - static_cast<int>(there[k]));
+        apart += steps != 0 ? 1 : 0;
+        furthest = std::max(furthest, steps);
+    }
+    if (apart > 8 || furthest > 1) {
+        std::printf("   DM %s: %zu values differ, by up to %d steps\n", dm, apart, furthest);
+    }
+    CHECK(furthest <= 1);
+    CHECK(apart <= 8);
+
+    // The scale and the offset undo those bits. dspsr's dedispersed voltages are larger than
+    // Phasotron's by the square root of the FFT length: it divides its response by that once,
+    // where its two unnormalized transforms call for the length itself. Phasotron keeps the
+    // power of the signal as it was.
+    const std::vector<float> scale = mine.floats("DAT_SCL");
+    const std::vector<float> offset = mine.floats("DAT_OFFS");
+    const std::vector<float> their_scale = theirs.floats("DAT_SCL");
+    const std::vector<float> their_offset = theirs.floats("DAT_OFFS");
+    CHECK(scale.size() == 4u && offset.size() == 4u && their_scale.size() == 4u && their_offset.size() == 4u);
+    for (std::size_t k = 0; k < scale.size() && k < their_scale.size(); ++k) {
+        CHECK(std::fabs(static_cast<double>(scale[k]) * static_cast<double>(nfft) / their_scale[k] - 1.0) < 1e-5);
+        CHECK(std::fabs(static_cast<double>(offset[k]) * static_cast<double>(nfft) - their_offset[k]) <= their_scale[k]);
+    }
+
+    // How long it took, and with what period: the same. A channel weighs the share of the
+    // sub-integration's span that was valid: the convolution makes nothing of the first samples
+    // of the stream, which dspsr's stream does not hold at all.
+    CHECK(differing(mine.doubles("TSUBINT"), theirs.doubles("TSUBINT")) == 0u);
+    CHECK(differing(mine.doubles("PERIOD"), theirs.doubles("PERIOD")) == 0u);
+    CHECK(mine.doubles("TSUBINT") == std::vector<double>({static_cast<double>(valid) / 1e6}));
+    const std::vector<float> weights = mine.floats("DAT_WTS");
+    CHECK(weights.size() == 1u);
+    CHECK(std::fabs(static_cast<double>(weights[0]) - static_cast<double>(valid) / static_cast<double>(span)) < 1e-6);
+}
+
+void test_dspsr_dedispersed() {
+    testkit::section("write: the same archives dspsr makes of the baseband fixture, coherently dedispersed");
+    // 65184 samples: 291 segments of 224 outputs from a 256-point FFT, the first valid output at
+    // 16 us. And 64512 samples with four times the dispersion measure: 71 segments of 896 outputs
+    // from a 1024-point FFT, the first valid output at 64 us.
+    check_dedispersed("10", 65184, 256, 64960, 64976);
+    check_dedispersed("40", 64512, 1024, 63616, 63680);
+}
+
 } // namespace
 
 int main() {
@@ -822,6 +925,7 @@ int main() {
     test_rules();
     test_dspsr();
     test_dspsr_dada();
+    test_dspsr_dedispersed();
     std::filesystem::remove_all(kDirectory);
     return testkit::report("write");
 }

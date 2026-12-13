@@ -32,3 +32,32 @@ The time stamps differ where the middle of a sub-integration falls exactly on a 
 zero, as it does here: Phasotron stamps it there, 0.032768 s after the start; dspsr works the
 phase of the middle out from MJD 0 and shifts it once more by the reference phase, and stamps
 0.0317435 s.
+
+## Coherently dedispersed
+
+What old dspsr makes of the file with its dispersion taken out coherently, for the tests of the
+convolution:
+
+```sh
+# its dedispersed voltages, one sample in eight kept
+dspsr -D 10 -L 1 -Lmin 0.01 -A -a psrfits -O ref baseband_2pol.dada -dump Detection   # writes pre_Detection.dump
+head -c $((4096 + 65184 * 4)) baseband_2pol.dada > dm10_cut.dada
+dspsr -D 10 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A -a psrfits -O dspsr_dedispersed_dm10 dm10_cut.dada
+head -c $((4096 + 64512 * 4)) baseband_2pol.dada > dm40_cut.dada
+dspsr -D 40 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A -a psrfits -O dspsr_dedispersed_dm40 dm40_cut.dada
+```
+
+- The dump is a 4096-byte header followed by float32 `[time][pol][re, im]`. `dspsr_dedispersed_dm10.f32`
+  is it without the header, keeping the samples whose index is 0 or 15 modulo 16: both ends of every
+  segment of 224 outputs, and a pair of neighbours every sixteen samples, 8176 in all. The last
+  twelve lie past the end of what Phasotron makes of the whole file, so the test does not compare
+  them. dspsr's dedispersion scales the voltages by the square root of its FFT length, 16 here.
+- `dspsr_dedispersed_dm10.ar` and `dspsr_dedispersed_dm40.ar` are what dspsr folds out of the first
+  65184 and the first 64512 samples of the file, header included. The cuts are a whole number of
+  the convolution's segments: 224 outputs of a 256-point FFT at a dispersion measure of 10, and 896
+  outputs of a 1024-point FFT at 40. Both programs then fold exactly the same samples, and their
+  archives agree: the profiles to within a step of the 16 bits, the length of the sub-integration
+  exactly. The scales differ by the FFT length, which undoes dspsr's extra factor; the time stamps
+  are worked out as described above; dspsr's stream begins 16 us and 64 us into the file, where
+  the first valid output is, so its sub-integration holds no invalid sample and weighs 1, where
+  Phasotron's spans the whole file and weighs the valid share.
