@@ -599,6 +599,21 @@ class FileSeries {
   多进程会各自消费整条流，不是负载均衡。
 - v1 不写 DADA。
 
+实现（`include/phasotron/io/dada_file.hpp`，`DadaFileSource : Source`；`open_file_source(path)` 依次试探 PSRFITS search 与 DADA）：
+
+- 头由 `src/internal/ascii_header.hpp` 的 `AsciiHeader` 读：一次 4096 字节，`HDR_SIZE` 更大时接着读。`HDR_VERSION` 与
+  `INSTRUMENT` 都有值才算 DADA 文件，dspsr 的 `DADAHeader::valid` 也这样判。这个读取器将与 `RingSource` 共用。
+- 必需键同 dspsr 的 `ASCIIObservation`：`TELESCOPE SOURCE FREQ BW NPOL NBIT TSAMP UTC_START OBS_OFFSET`；`NDIM` 不是必需的，
+  缺省为 1，`NCHAN` 缺省为 1。`TSAMP` 的单位是 µs。`UTC_START` 是 `YYYY-MM-DD-HH:MM:SS`，或 `TBD`：那时起始时刻留在 MJD 0。
+  起始时刻是 `UTC_START`，加 `PICOSECONDS`，加 `OBS_OFFSET` 的字节所含的样本数。dspsr 只认 `PICOSECONDS`，DADA 的惯例却把
+  这个键拼作 `PICSECONDS`；两种都读，前者优先。
+- `NDIM` 为 1 是 Nyquist 信号，为 2 是 Analytic 信号；`STATE` 可以把它改写成检测后的形态（Intensity、PPQQ、PP、QQ、Stokes）。
+- 原始值以 `RawPacking` 交给 `unpack`：TFP 顺序，`levels` 给出每个原始值的 float，算法同 dspsr 的
+  `BitTable::generate_unique_values`：电平等间距、以 0 为中心，按最优阈值下应有的噪声方差归一。头里没有 `BINARY_*` 键时按
+  二进制补码读，dspsr 的通用解包器也是；给了 `BINARY_ENCODING` 就照它。4-bit 时一个字节两个值，前一个在高半字节。
+- 现支持 4-bit 与 8-bit 的 Nyquist、Analytic、Intensity、PPQQ、PP、QQ、Stokes。`STATE=Coherence`（NDIM 4）、1-bit、2-bit
+  （要走 `TwoBitCorrection`）、16-bit、`BINARY_PACKING Serial`、`BINARY_BIT_ORDER LSBFirst` 报 `NotImplemented`。
+
 ### 4.6 UWB 读取
 
 - 匹配 machine：`UWB`、`Medusa`、`Apollo`；`nchan==1`、`ndim==2`、`npol∈{1,2}`、`nbit==16`。
@@ -1106,7 +1121,8 @@ Fold::apply(input):
 - 每段样本的相位从流的起点算，不从窗口的起点算；每隔 2^k 个样本（不超过半秒的样本数）重算一次，按绝对样本序号对齐，
   所以结果与窗口、作业怎样划分无关，逐位相同。
 - 相位不把两个时刻之差压成一个 double：整秒与秒的小数部分各自对周期取模。dspsr 以 MJD 0 为参考时刻时只有约 1 µs 的分辨力，
-  对 1.4 ms 的脉冲星是 3e-4 周。
+  对 1.4 ms 的脉冲星是 3e-4 周。基带数据上这 1 µs 就是一两个采样：dspsr 的 bin 边界整体偏移约一个采样，
+  `tests/data/dada` 上（1 MHz，周期 2.048 ms）两边默认配置的 profile 相差 1%–8%。与 dspsr 逐值对比要以数据起点为相位零点。
 - 样本中点恰好落在两个 bin 的边界上时（相差不到 1 ns 或 1e-11 周），归入相位增大方向的 bin，一圈的末尾归 bin 0。
   留给舍入去决定的话，同一样本会随窗口划分落进不同的 bin；dspsr 的归属随舍入而定。
 - 累加用 float32、按流的先后顺序逐个相加；子积分完成后作为 `Folded` 信号交给下游的 `SinkNode`，没有汇时留在 `results()`。
@@ -1308,7 +1324,7 @@ class Runtime {
 **删除/限制**：`-a` 仅接受 PSRFITS；`-j/-J` 报错；`-Y` 接受并忽略；`--skz_config` 支持文档化子集。
 
 实现（`apps/psrfold.cpp`）：最薄的前端，只说「折叠，然后写出」，其余交给规划器，由它按输入补上缺的节点（PSRFITS search
-输入会被补上 `unpack`）。已实现 `-b`、`-c`、`-E`、`-cepoch`、`-L`、`-Lepoch`、`-Lmin`、`-o`、`-O`、`--float32`、
+输入会被补上 `unpack`；DADA 基带文件再补上默认形态的 `detect`）。已实现 `-b`、`-c`、`-E`、`-cepoch`、`-L`、`-Lepoch`、`-Lmin`、`-o`、`-O`、`--float32`、
 `--print-plan`、`-v`；`-L` 默认 60 s，`-Lmin` 默认 `-L` 的十分之一，与 dspsr 相同。用 `getopt_long_only`，
 `-cepoch`、`-Lepoch` 这类拼在一起的长选项照 dspsr 的拼写接受。其余选项随卷积族和 `--flow` 解析器来。
 

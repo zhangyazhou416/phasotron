@@ -1042,7 +1042,10 @@ void test_registry() {
     const SignalType analytic = time_series(Domain::Baseband, TimeLayout::FPT, 2, 2);
     const auto detect = [&](const Params& params) { return nodes.create("detect", params, "detect#1"); };
     CHECK(detect({})->contract(analytic, baseband_meta).out.npol == 4);
-    CHECK(baseband_meta.state == SignalState::Stokes);   // The default, as dspsr -d 4.
+    CHECK(baseband_meta.state == SignalState::Coherence);   // The default, as dspsr's and its -d 4.
+    baseband_meta.state = SignalState::Analytic;
+    CHECK(detect({{"mode", "stokes"}})->contract(analytic, baseband_meta).out.npol == 4);
+    CHECK(baseband_meta.state == SignalState::Stokes);
     baseband_meta.state = SignalState::Analytic;
     CHECK(detect({{"mode", "ppqq"}})->contract(analytic, baseband_meta).out.npol == 2);
     CHECK(baseband_meta.state == SignalState::PPQQ);

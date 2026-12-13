@@ -16,6 +16,16 @@ constexpr std::int64_t floor_div(std::int64_t value, std::int64_t divisor) noexc
     return quotient - (value % divisor < 0 ? 1 : 0);
 }
 
+//! The days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
+constexpr std::int64_t days_from_civil(std::int64_t year, std::int64_t month, std::int64_t day) noexcept {
+    const std::int64_t y = year - (month <= 2 ? 1 : 0);
+    const std::int64_t era = floor_div(y, 400);
+    const std::int64_t yoe = y - era * 400;                                            // [0, 399]
+    const std::int64_t doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1; // [0, 365]
+    const std::int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;                    // [0, 146096]
+    return era * 146097 + doe - 719468;
+}
+
 //! The proleptic Gregorian date of a day count since 1970-01-01 (Howard Hinnant's algorithm).
 DateTime civil_from_days(std::int64_t days) noexcept {
     const std::int64_t z = days + 719468;
@@ -99,6 +109,14 @@ Mjd Mjd::from_days(double days) noexcept {
     const std::int64_t whole_seconds = static_cast<std::int64_t>(seconds);
     return Mjd(whole_days, static_cast<std::int32_t>(whole_seconds),
                seconds - static_cast<double>(whole_seconds));
+}
+
+Mjd Mjd::from_datetime(const DateTime& date) noexcept {
+    const double seconds =
+        (static_cast<double>(date.hour) * 60.0 + static_cast<double>(date.minute)) * 60.0 + date.second;
+    const std::int64_t whole = static_cast<std::int64_t>(seconds);
+    return Mjd(days_from_civil(date.year, date.month, date.day) + kDaysToUnixEpoch,
+               static_cast<std::int32_t>(whole), seconds - static_cast<double>(whole));
 }
 
 DateTime Mjd::to_datetime() const noexcept {

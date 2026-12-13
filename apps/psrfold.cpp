@@ -3,9 +3,10 @@
 //   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] -o ARCHIVE [options] FILE
 //
 // The smallest front end there is: it says "fold, then write" and leaves the rest to the
-// planner, which puts in whatever the input needs first, such as unpacking it.
+// planner, which puts in whatever the input needs first, such as unpacking it, and detecting
+// it when it holds voltages. FILE is PSRFITS search-mode data or a DADA file.
 
-#include "phasotron/io/psrfits_search.hpp"
+#include "phasotron/io/file_source.hpp"
 #include "phasotron/ops/registry.hpp"
 #include "phasotron/pipeline/defaults.hpp"
 #include "phasotron/pipeline/flow.hpp"
@@ -14,6 +15,7 @@
 
 #include <cstdio>
 #include <getopt.h>
+#include <memory>
 #include <string>
 
 namespace {
@@ -25,12 +27,13 @@ using phasotron::Params;
 using phasotron::Plan;
 using phasotron::Planner;
 using phasotron::Runtime;
+using phasotron::Source;
 
 void usage(const char* name) {
     std::fprintf(stderr,
                  "usage: %s -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] -o ARCHIVE [options] FILE\n"
                  "\n"
-                 "Fold search-mode PSRFITS data into a PSRFITS archive.\n"
+                 "Fold search-mode PSRFITS data or a DADA file into a PSRFITS archive.\n"
                  "\n"
                  "  -b NBIN         phase bins per period\n"
                  "  -c SECONDS      period to fold with, unless -E is given\n"
@@ -109,7 +112,7 @@ int main(int argc, char** argv) {
     }
 
     try {
-        phasotron::io::PsrfitsSearchSource source(argv[optind]);
+        std::unique_ptr<Source> source = phasotron::io::open_file_source(argv[optind]);
 
         Params fold{{"nbin", bins}, {"subint", subint.empty() ? "60" : subint}};
         if (polyco.empty()) {
@@ -142,7 +145,7 @@ int main(int argc, char** argv) {
         phasotron::register_builtin_nodes(nodes);
         Planner planner;
         phasotron::register_default_converters(planner);
-        Plan plan = planner.plan(flow, source, nodes);
+        Plan plan = planner.plan(flow, *source, nodes);
         if (print_plan || verbose) {
             std::printf("%s", plan.describe().c_str());
         }
@@ -151,7 +154,7 @@ int main(int argc, char** argv) {
         }
 
         Runtime runtime(plan);
-        runtime.run(source);
+        runtime.run(*source);
     } catch (const Error& error) {
         std::fprintf(stderr, "psrfold: %s\n", error.what());
         return 1;

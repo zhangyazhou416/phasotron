@@ -8,7 +8,7 @@ namespace phasotron {
 //!
 //! Parameters as written on the command line:
 //!   unpack(layout=auto|fpt|tfp, scloffs=0|1)
-//!   detect(mode=stokes|intensity|ppqq|pp|qq|power|coherence)
+//!   detect(mode=coherence|intensity|ppqq|pp|qq|power|stokes)
 //!   fold(nbin, period | polyco, [epoch], [phase], subint | turns, [subint_epoch])
 //!   write(file, [command], [float32=0|1], [overwrite=0|1], [Lmin])
 void register_builtin_nodes(NodeRegistry& registry);

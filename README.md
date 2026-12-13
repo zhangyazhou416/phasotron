@@ -23,7 +23,7 @@
 
 ```bash
 cmake --preset debug && cmake --build --preset debug -j
-ctest --preset debug        # 8 个：log_smoke、time_model、predict、psrfits_search、nodes、fold、write、flow_model
+ctest --preset debug        # 9 个：log_smoke、time_model、predict、dada、psrfits_search、nodes、fold、write、flow_model
 ```
 
 预设：`debug`、`release`、`asan`（ASan + UBSan）。依赖 CMake ≥ 3.18、C++17 编译器与 CFITSIO（PSRFITS 读写）。
@@ -37,7 +37,9 @@ ctest --preset debug        # 8 个：log_smoke、time_model、predict、psrfits
 PSRFITS search → `unpack` → `detect` → `fold` → `write`：一条命令从原始采样走到折叠档案。
 `psrfold` 是最薄的前端，命令行变成 `fold | write` 两个节点的 `Flow`，规划器补上输入需要的 `unpack`。
 对检测后的数据（不做消色散），同一份输入写出的档案与 dspsr 逐值一致（`tests/unit/test_write.cpp`），
-PSRCHIVE 的 `vap`、`pam`、`pdv` 都能直接读。
+PSRCHIVE 的 `vap`、`pam`、`pdv` 都能直接读。DADA 基带文件（如 jue 写出的那种）也是直接读的：规划器补上 `unpack` 和
+默认形态的 `detect`（相干乘积），解包结果与 dspsr 逐位相同；以数据起点为相位零点折叠时，档案与 dspsr 逐值相同
+（`tests/data/dada`）。
 
 ## 处理流程模型
 
@@ -92,6 +94,6 @@ PHASOTRON_THROW(UnsupportedFormat, "unknown format: {}", path);
 - 日志只写 `stderr`；`PHASOTRON_THROW` 记录一次并抛出同一消息的 `phasotron::Error`。
 
 > 当前进度：最小闭环已打通并通过测试——日志/错误基础设施、`MJD`/`Observation`、相位预测层、PSRFITS search 读取、
-> `unpack`/`detect`/`fold`/`write` 节点和 `psrfold`；折叠与写出的结果已和 dspsr 逐值对比。
+> `unpack`/`detect`/`fold`/`write` 节点、`psrfold` 和 DADA 基带文件读取；折叠与写出的结果已和 dspsr 逐值对比。
 > 下一步（`docs/PROCESSING_FLOW.md` §12）：卷积族（滤波、相干消色散）、dspsr 兼容前端与 `--flow` 解析器、
 > 作业池（`--threads`）、读 DADA 环形缓冲的 `RingSource`（jue 写入的环）、CUDA 后端。

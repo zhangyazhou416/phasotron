@@ -2,12 +2,14 @@
 //
 // The closed-form cases fold a stream of which every bin's mean can be written down beforehand,
 // so that every value of the archive can be too. The dspsr cases fold the two 8-bit search-mode
-// fixtures exactly as old dspsr folded them into tests/data/psrfits/dspsr_8bit_*.ar, and compare
-// the archives value by value.
+// fixtures exactly as old dspsr folded them into tests/data/psrfits/dspsr_8bit_*.ar, and the
+// DADA baseband fixture as it folded that into tests/data/dada/dspsr_baseband_2pol.ar, and
+// compare the archives value by value.
 
 #include "check.hpp"
 #include "series.hpp"
 
+#include "phasotron/io/dada_file.hpp"
 #include "phasotron/io/fits.hpp"
 #include "phasotron/io/psrfits_archive.hpp"
 #include "phasotron/io/psrfits_search.hpp"
@@ -52,6 +54,7 @@ using phasotron::SignalType;
 using phasotron::TimeLayout;
 using phasotron::Window;
 using phasotron::WriteArchive;
+using phasotron::io::DadaFileSource;
 using phasotron::io::FitsFile;
 using phasotron::io::PsrfitsArchiveWriter;
 using phasotron::io::PsrfitsSearchSource;
@@ -742,6 +745,71 @@ void test_dspsr() {
     check_against_dspsr("search_8bit_2pol.fits", "dspsr_8bit_2pol.ar", 2, "AABB");
 }
 
+//! Fold the DADA baseband fixture as dspsr did for its reference archive: dspsr -D 0 -b 64
+//! -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A. The file holds voltages, so the planner puts
+//! the unpacking and the detection in front of the fold. Phase zero is at the start of the data:
+//! with dspsr's default of MJD 0 the two would not agree on the edges between bins at 1 MHz, see
+//! tests/data/dada/README.md.
+void test_dspsr_dada() {
+    testkit::section("write: the same archive dspsr makes of the DADA baseband fixture");
+    const std::string path = (kDirectory / "dspsr_baseband_2pol.ar").string();
+    DadaFileSource source(kData + "dada/baseband_2pol.dada");
+    const std::unique_ptr<Plan> plan =
+        fold_to(source, Params{{"nbin", "64"}, {"period", "0.002048"}, {"epoch", "58000.125"}, {"subint", "1"}},
+                path, Params{{"Lmin", "0.01"}});
+    CHECK(plan->stages().size() == 4);   // unpack, detect, fold, write
+    CHECK(plan->stages()[0].kind == "unpack" && plan->stages()[0].auto_inserted);
+    CHECK(plan->stages()[1].kind == "detect" && plan->stages()[1].auto_inserted);
+
+    // What the archive says of the observation is what the header of the file said.
+    Archive mine(path);
+    CHECK(mine.go(""));
+    CHECK(mine.text("TELESCOP") == "Parkes");
+    CHECK(mine.text("SRC_NAME") == "J0437-4715");
+    CHECK(mine.text("FRONTEND") == "MB-10");
+    CHECK(mine.text("BACKEND") == "PHSTEST");
+    CHECK(mine.real("OBSFREQ") == 1420.0);
+    CHECK(mine.real("OBSBW") == 1.0);
+    CHECK(mine.integer("OBSNCHAN") == 1);
+    CHECK(mine.text("RA") == "04:37:15.896");
+    CHECK(mine.text("DEC") == "-47:15:09.320");
+    CHECK(mine.text("DATE-OBS") == "2017-09-04T03:00:00");
+    CHECK(mine.integer("STT_IMJD") == 58000);
+    CHECK(mine.integer("STT_SMJD") == 10800);
+    CHECK(mine.real("STT_OFFS") == 0.0);
+
+    Archive theirs(kData + "dada/dspsr_baseband_2pol.ar");
+    CHECK(mine.go("SUBINT"));
+    CHECK(theirs.go("SUBINT"));
+    CHECK(mine.rows() == 1);
+    CHECK(theirs.rows() == 1);
+    // The coherency products: PP, QQ, Re(PQ) and Im(PQ), dspsr's default detection.
+    CHECK(mine.text("POL_TYPE") == "AABBCRCI");
+    CHECK(theirs.text("POL_TYPE") == "AABBCRCI");
+    CHECK(mine.integer("NPOL") == 4);
+    CHECK(mine.integer("NBIN") == 64);
+    CHECK(mine.integer("NCHAN") == 1);
+    CHECK(mine.real("CHAN_BW") == -1.0);
+    CHECK(mine.real("REFFREQ") == 1420.0);
+    CHECK(mine.columns() == theirs.columns());
+
+    // The profiles, and what it takes to undo their 16 bits: the same to the last bit, and so
+    // the levels the unpacker gave the bytes, the products of the detection and the sums of the
+    // fold. How long it took: the same.
+    CHECK(differing(mine.shorts("DATA"), theirs.shorts("DATA")) == 0u);
+    CHECK(differing(mine.floats("DAT_SCL"), theirs.floats("DAT_SCL")) == 0u);
+    CHECK(differing(mine.floats("DAT_OFFS"), theirs.floats("DAT_OFFS")) == 0u);
+    CHECK(differing(mine.floats("DAT_WTS"), theirs.floats("DAT_WTS")) == 0u);
+    CHECK(differing(mine.doubles("TSUBINT"), theirs.doubles("TSUBINT")) == 0u);
+    CHECK(differing(mine.doubles("PERIOD"), theirs.doubles("PERIOD")) == 0u);
+    // The 65.536 ms of data are all there is of the one-second sub-integration they lie in, and
+    // their middle is 16 periods after phase zero, so that is where it is stamped. dspsr works
+    // the phase of the middle out from MJD 0 and shifts it once more by the reference phase, and
+    // stamps the sub-integration 0.0317435 s after the start: half a period off.
+    CHECK(mine.doubles("TSUBINT") == std::vector<double>({0.065536}));
+    CHECK(mine.doubles("OFFS_SUB") == std::vector<double>({0.032768}));
+}
+
 } // namespace
 
 int main() {
@@ -753,6 +821,7 @@ int main() {
     test_float32_and_short_ones();
     test_rules();
     test_dspsr();
+    test_dspsr_dada();
     std::filesystem::remove_all(kDirectory);
     return testkit::report("write");
 }

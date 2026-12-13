@@ -44,10 +44,11 @@ void register_builtin_nodes(NodeRegistry& registry) {
                                                          : LayoutChoice::Auto;
         return std::unique_ptr<Node>(new Unpack(choice_of, flag(params, "scloffs", id), id));
     });
+    // dspsr's default, and its -d 4: the coherency products PP, QQ, Re(PQ) and Im(PQ).
     registry.add("detect", [](const Params& params, const std::string& id) {
         const std::string mode = choice(params, "mode",
                                         {"intensity", "ppqq", "pp", "qq", "power", "coherence", "stokes"},
-                                        "stokes", id);
+                                        "coherence", id);
         return std::unique_ptr<Node>(new Detect(detect_mode(mode), id));
     });
     registry.add("fold", [](const Params& params, const std::string& id) {

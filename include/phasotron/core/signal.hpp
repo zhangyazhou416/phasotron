@@ -122,6 +122,9 @@ struct RawPacking {
     bool big_endian = false;              // Multi-byte values are stored most significant byte first.
     bool is_signed = false;               // Values of 8 bits or more are two's complement.
     double zero_offset = 0.0;             // Raw value at the zero level.
+    //! The float value of each of the 2^nbit raw values, in place of is_signed and zero_offset;
+    //! null when the values are worked out from these two.
+    const float* levels = nullptr;
     RawOrder order = RawOrder::ChanPol;   // Order of the values of one TFP sample; unused for FPT.
     //! Digitizer scale and offset per row of samples, in the order of the rows (PSRFITS DAT_SCL
     //! and DAT_OFFS). The row counts sum to the window; null when the format has none.

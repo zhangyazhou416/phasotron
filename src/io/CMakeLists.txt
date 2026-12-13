@@ -1,8 +1,11 @@
 # [L1] phasotron_io — where data enters and leaves: the Source interface, the PSRFITS
-# search-mode reader and the PSRFITS archive writer. CFITSIO is an implementation detail and is
-# not linked publicly.
+# search-mode reader, the DADA file reader and the PSRFITS archive writer. CFITSIO is an
+# implementation detail and is not linked publicly.
 
 set(PHASOTRON_IO_SOURCES
+    ascii_header.cpp
+    dada_file.cpp
+    file_source.cpp
     fits.cpp
     psrfits_archive.cpp
     psrfits_search.cpp

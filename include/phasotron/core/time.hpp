@@ -53,6 +53,9 @@ struct Mjd {
 
     static Mjd from_days(double days) noexcept;
 
+    //! The epoch of a calendar date and time of day.
+    static Mjd from_datetime(const DateTime& date) noexcept;
+
     //! The calendar date and time of day, truncated to whole seconds in `day` and `hour`.
     DateTime to_datetime() const noexcept;
 

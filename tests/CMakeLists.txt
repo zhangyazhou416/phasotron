@@ -23,6 +23,15 @@ target_link_libraries(test_predict PRIVATE
 )
 add_test(NAME predict COMMAND test_predict)
 
+add_executable(test_dada unit/test_dada.cpp)
+target_include_directories(test_dada PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit ${CFITSIO_INCLUDE_DIR})
+target_link_libraries(test_dada PRIVATE
+    phasotron::pipeline
+    phasotron_warnings
+    ${CFITSIO_LIBRARY}
+)
+add_test(NAME dada COMMAND test_dada)
+
 add_executable(test_psrfits unit/test_psrfits.cpp)
 target_include_directories(test_psrfits PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit ${CFITSIO_INCLUDE_DIR})
 target_compile_definitions(test_psrfits PRIVATE

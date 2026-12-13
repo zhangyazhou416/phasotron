@@ -96,7 +96,10 @@ phase_per_sample = (1/rate) / pfold
 
 - 相位不把两个时刻之差压成一个 double，而是整秒与秒的小数部分各自对周期取模。dspsr 以 MJD 0 为参考时刻
   （`-c` 不带 `-cepoch`）时，一个 double 的秒数只能分辨约 1 µs，对毫秒脉冲星在 1024 个 bin 下相当于三分之一个 bin；
-  这里没有这个损失。
+  这里没有这个损失。采样率上了 MHz，这 1 µs 就是一两个采样，dspsr 每个 bin 的边界都跟着偏移约一个采样：
+  1 MHz、周期 2.048 ms 的 DADA 测试数据（`tests/data/dada`）上，两边默认配置的 profile 在脉冲最陡处相差 1%–8%；
+  几十 kHz 的 PSRFITS search 数据上，差别在 16 bit 之下，逐值相同。要与 dspsr 逐值对比，以数据起点为相位零点
+  （dspsr `-cepoch start`），两边的档案逐值相同。
 - 样本中点恰好落在两个 bin 的边界上时（相差不到 1 ns 或 1e-11 周），归入相位增大方向的那一个 bin，末尾的边界归 bin 0，
   与窗口怎样划分无关。dspsr 多数情况也归上面，但取决于舍入：同一组数据带不带 `-cepoch`，边界样本的归属不同。
   黄金数据上两边由此产生的差别只有 `-cepoch` 时 600 个边界样本里的第一个。
@@ -387,7 +390,9 @@ source → unpack → [invfb] → [conv Before] → [filterbank] → [conv After
 | 输出 | `Folded` 输出悬空 | `write(psrfits)` |
 | 端口 | 可选输入端口未连接 | 绑定到最近的上游提供者（不唯一则报错） |
 
-前三条与 dspsr 对基带输入的隐式行为一致（它总会加 `Unpacker`、`Detection`、`Archiver`）。所有自动插入的节点在
+前三条与 dspsr 对基带输入的隐式行为一致（它总会加 `Unpacker`、`Detection`、`Archiver`）。补进去的 `detect` 取 dspsr
+的默认形态：相干乘积 PP、QQ、Re(PQ)、Im(PQ)，也就是它的 `-d 4`；要别的形态，在流程里写 `detect(mode=...)`。
+所有自动插入的节点在
 `--print-plan` 里标 `[auto]`，并写入输出的 `HISTORY`；`--strict-flow` 关闭自动补全。
 
 补进去的节点缺参数时，报错说明它是为谁补的、缺的是什么，让人把那个节点写进流程：
@@ -574,6 +579,10 @@ class Source {
 | 丢块/中断 | 截断 | `was_dropped()` / `set_interrupt()` |
 | 内存 | 主机 | 主机或设备（零拷贝或 pinned + H2D） |
 
+文件的实现：`open_file_source(path)` 依次用 `PsrfitsSearchSource::probe`、`DadaFileSource::probe` 试探，都不是就报
+`UnsupportedFormat`。DADA 文件的头按 dspsr 的 `ASCIIObservation` 读成 `Observation` 与 `RawPacking`，解包交给 `unpack`
+（[DETAILED_DESIGN.md §4.5](DETAILED_DESIGN.md)）。读文件与读环只差一个读字节的函数，ASCII 头是同一个读取器。
+
 环的实现细节（jue 的 `DataBlockRead` 接口、描述符判定顺序、元数据约定、设备环）见
 [DESIGN.md §5.2](DESIGN.md)。整个系统里只有 `RingSource` 一个类知道 jue 的存在。
 
@@ -643,6 +652,10 @@ class Source {
    都在那个样本所在的两个 bin 和缩放因此改变的 profile 里；时间戳的差别也见 §1.3。
 3. **卷积族**：`convolve` + `dedispersion`、`filterbank`、融合规则、`--print-plan`。
    与 dspsr 默认配置逐 bin 对标。
+   进度：**DADA 基带文件源**已完成（`DadaFileSource`、`open_file_source`；`psrfold` 直接读 DADA 文件，规划器补上解包和
+   检测）。解包结果与 `dspsr -dump Detection` 逐位相同：8-bit 2 极化复数、4-bit 2 极化复数、8-bit 1 极化 Nyquist 与
+   Analytic、声明为 OffsetBinary 的文件、奇数字节的 4-bit 文件。以数据起点为相位零点折叠，`tests/data/dada` 上的档案与
+   dspsr 逐值相同（§1.3 说明了为什么不用默认的 MJD 0）。`--print-plan` 已有；`convolve`、`filterbank` 与融合规则待做。
 4. **两个前端**：兼容模板（§5.3）与 `--flow` 解析器；两者生成的 `Flow` 必须逐节点相同。
 5. **并行与流式**：作业池（`--threads`）、`RingSource`、CUDA 后端。每加一种执行方式，
    第 2、3 步的对比测试原样重跑。
@@ -657,7 +670,8 @@ class Source {
 | `SignalType`、`Signal`（含 `epoch`/`observation`/`RawPacking`）、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
 | `Node`、`ReduceNode`（每完成一个结果就交给下游的汇）、`SinkNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
 | `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成 |
-| PSRFITS search 读取（`PsrfitsSearchSource`，库 `phasotron_io`，CFITSIO 私有依赖） | `include/phasotron/io/{fits,psrfits_search}.hpp` | 已完成；SIGPROC/DADA 文件、`RingSource`、`DAT_WTS` 通道权重待实现 |
+| PSRFITS search 读取（`PsrfitsSearchSource`，库 `phasotron_io`，CFITSIO 私有依赖） | `include/phasotron/io/{fits,psrfits_search}.hpp` | 已完成；SIGPROC 文件、`RingSource`、`DAT_WTS` 通道权重待实现 |
+| DADA 文件读取（`DadaFileSource`、`open_file_source`，库 `phasotron_io`；头按 dspsr `ASCIIObservation` 读，`RawPacking.levels` 同 `BitTable`；解包结果与 dspsr 通用解包器逐位相同） | `include/phasotron/io/{dada_file,file_source}.hpp`、`src/internal/ascii_header.hpp` | 已完成；2-bit（`TwoBitCorrection`）、1/16-bit、`STATE=Coherence` 待实现 |
 | `Flow`（图 + 规范字符串） | `include/phasotron/pipeline/flow.hpp` | 已完成；`--flow` 解析器待实现 |
 | `Planner`（类型检查、自动补全、窗口几何、`describe`；Raw 头节点原位读取；归约节点必须接到汇上） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入待实现 |
 | `Runtime`（归约节点的结果按完成顺序送给汇） | `include/phasotron/pipeline/runtime.hpp` | 单线程已实现；作业池、多设备、`reset()` 调用点待实现 |
@@ -667,7 +681,7 @@ class Source {
 | `fold`（常周期或 polyco；子积分按秒或按周数划分；`Profiles`、`FoldMeta`；与 dspsr `Fold` + `TimeDivide` 一致） | `include/phasotron/ops/fold.hpp` | 已完成；`-y`（未完成的子积分也写出）待实现 |
 | PSRFITS FOLD 写出（`PsrfitsArchiveWriter`，库 `phasotron_io`；主头、`HISTORY`、`SUBINT`，16-bit 或 float32，逐值同 dspsr） | `include/phasotron/io/psrfits_archive.hpp` | 已完成；`LST_SUB` 等可选列、`PSRPARAM`/`POLYCO` 扩展、输出命名约定待实现 |
 | `write`（`WriteArchive : SinkNode`；`file`、`command`、`float32`、`overwrite`、`Lmin`） | `include/phasotron/ops/write.hpp` | 已完成 |
-| `psrfold`（最薄的前端：命令行变成 `fold | write` 的 `Flow`） | `apps/psrfold.cpp` | 已实现 `-b -c -E -cepoch -L -Lepoch -Lmin -o -O --float32 --print-plan -v`；其余选项随卷积族和 `--flow` 解析器来 |
+| `psrfold`（最薄的前端：命令行变成 `fold | write` 的 `Flow`） | `apps/psrfold.cpp` | 已实现 `-b -c -E -cepoch -L -Lepoch -Lmin -o -O --float32 --print-plan -v`，读 PSRFITS search 与 DADA 文件；其余选项随卷积族和 `--flow` 解析器来 |
 | `convolve`/`filterbank`/`dedispersion` | — | 待实现 |
 | 附加端口（`zero_dm`）、汇合 | — | 待实现（当前每个节点一个主输入） |
 
@@ -675,8 +689,10 @@ class Source {
 unpack 逐样本对照 PSRFITS 文件字节，detect 对照 dspsr 公式，含 float32 逐步一致性，自动补全、报错路径）、
 `tests/unit/test_fold.cpp`（`ctest -R fold`；逐样本独立实现为参照，覆盖窗口与作业跨度、落在 bin 边界上的样本、子积分的划分、
 polyco、权重、汇、PSRFITS 文件）、`tests/unit/test_write.cpp`（`ctest -R write`；每个 bin 的均值都能事先写出的数据，
-核对档案头、时间戳、权重、16-bit 与 float32 的数据，再与 dspsr 对两个 8-bit 文件写出的档案
-`tests/data/psrfits/dspsr_8bit_*.ar` 逐值对比）。用一组玩具节点覆盖契约的每个部分，
+核对档案头、时间戳、权重、16-bit 与 float32 的数据，再与 dspsr 对两个 8-bit 文件和 DADA 基带文件写出的档案
+`tests/data/psrfits/dspsr_8bit_*.ar`、`tests/data/dada/dspsr_baseband_2pol.ar` 逐值对比）、
+`tests/unit/test_dada.cpp`（`ctest -R dada`；头文件的每个键、dspsr `BitTable` 的电平表逐一算出为参照、时间、字节对齐的
+读取、经规划器折叠写出）。用一组玩具节点覆盖契约的每个部分，
 并以「整条流一次算完」的独立实现为参照，验证结果与作业跨度无关（`0/4/8/16/64/1000`）、未知长度的流、
 带无效样本的权重传播、FPT/TFP 两种布局、多平面、分叉，以及规划期报错的路径。
 

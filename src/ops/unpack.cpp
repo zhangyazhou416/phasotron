@@ -36,15 +36,20 @@ void unpack_values(const unsigned char* bytes, std::int64_t count, std::int64_t 
         const std::int64_t step = values * Nbit / 8;
         for (; count > 0; --count, at += step, into += into_stride) {
             const unsigned raw = (*at >> shift) & mask;
-            const float value = Nbit == 2 ? kTwoBit[raw] : static_cast<float>(raw) - scaling.zero;
+            // A table of levels gives the value outright; otherwise it is counted from the zero level.
+            const float value = packing.levels != nullptr ? packing.levels[raw]
+                             : Nbit == 2               ? kTwoBit[raw]
+                                                         : static_cast<float>(raw) - scaling.zero;
             *into = scaling.of(value);
         }
     } else if constexpr (Nbit == 8) {
         const unsigned char* at = bytes + index;
         for (; count > 0; --count, at += values, into += into_stride) {
-            const float value = packing.is_signed ? static_cast<float>(static_cast<signed char>(*at))
-                                                  : static_cast<float>(*at);
-            *into = scaling.of(value - scaling.zero);
+            const float value = packing.levels != nullptr ? packing.levels[*at]
+                                   : (packing.is_signed ? static_cast<float>(static_cast<signed char>(*at))
+                                                        : static_cast<float>(*at)) -
+                                     scaling.zero;
+            *into = scaling.of(value);
         }
     } else {
         // FITS stores a 16-bit value most significant byte first; the zero level does not apply.

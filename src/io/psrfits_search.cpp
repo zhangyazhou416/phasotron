@@ -3,6 +3,8 @@
 #include "phasotron/core/error.hpp"
 #include "phasotron/io/fits.hpp"
 
+#include "internal/angles.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -11,31 +13,6 @@
 namespace phasotron::io {
 
 namespace {
-
-//! "[+-]dd:mm:ss.sss" in degrees, or "hh:mm:ss.sss" in degrees of right ascension. Anything
-//! that does not parse, such as the placeholder "UNSET", counts as zero.
-double angle_degrees(const std::string& text, bool is_time) {
-    double sign = 1.0;
-    std::size_t at = 0;
-    if (!text.empty() && (text[0] == '+' || text[0] == '-')) {
-        sign = text[0] == '-' ? -1.0 : 1.0;
-        at = 1;
-    }
-    double parts[3] = {0.0, 0.0, 0.0};
-    for (int part = 0; part < 3 && at < text.size(); ++part) {
-        const char* start = text.c_str() + at;
-        char* end = nullptr;
-        parts[part] = std::strtod(start, &end);
-        if (end == start) {
-            return 0.0;
-        }
-        at += static_cast<std::size_t>(end - start);
-        if (at < text.size() && text[at] == ':') {
-            ++at;
-        }
-    }
-    return sign * (parts[0] + parts[1] / 60.0 + parts[2] / 3600.0) * (is_time ? 15.0 : 1.0);
-}
 
 //! The polarization state PSRFITS names in POL_TYPE.
 SignalState state_of(const std::string& pol_type, int npol) {
@@ -106,8 +83,8 @@ void PsrfitsSearchSource::read_header() {
     observation.receiver = fits.text("FRONTEND", "");
     observation.backend = fits.text("BACKEND", "");
     observation.source = fits.text("SRC_NAME", "");
-    observation.right_ascension_deg = angle_degrees(fits.text("RA", ""), true);
-    observation.declination_deg = angle_degrees(fits.text("DEC", ""), false);
+    observation.right_ascension_deg = internal::angle_degrees(fits.text("RA", ""), true);
+    observation.declination_deg = internal::angle_degrees(fits.text("DEC", ""), false);
     observation.basis = fits.text("FD_POLN", "LIN") == "CIRC" ? Basis::Circular : Basis::Linear;
     observation.feed_hand = static_cast<int>(fits.integer("FD_HAND", 1));
     observation.feed_angle_deg = fits.real("FD_SANG", 45.0);
