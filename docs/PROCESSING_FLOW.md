@@ -92,6 +92,15 @@ phase_per_sample = (1/rate) / pfold
 - 输出前按 `hits` 归一化，空 bin 用命中 bin 的均值填充；
 - 主头起始 MJD 对齐相位零点，子积分 epoch 取积分中点。
 
+两处有意做得更准，`fold` 的实现（`include/phasotron/ops/fold.hpp`）以此为准：
+
+- 相位不把两个时刻之差压成一个 double，而是整秒与秒的小数部分各自对周期取模。dspsr 以 MJD 0 为参考时刻
+  （`-c` 不带 `-cepoch`）时，一个 double 的秒数只能分辨约 1 µs，对毫秒脉冲星在 1024 个 bin 下相当于三分之一个 bin；
+  这里没有这个损失。
+- 样本中点恰好落在两个 bin 的边界上时（相差不到 1 ns 或 1e-11 周），归入相位增大方向的那一个 bin，末尾的边界归 bin 0，
+  与窗口怎样划分无关。dspsr 多数情况也归上面，但取决于舍入：同一组数据带不带 `-cepoch`，边界样本的归属不同。
+  黄金数据上两边由此产生的差别只有 `-cepoch` 时 600 个边界样本里的第一个。
+
 这些属于 `fold` 节点的内部实现（[DETAILED_DESIGN.md §7](DETAILED_DESIGN.md)），不因流程模型而改变。
 
 ### 1.4 应当继承的优点
@@ -620,7 +629,7 @@ class Source {
 1. **模型骨架**（已完成）：`Signal`/`SignalType`、`Node` 接口、用 C++ 手工搭的 `Flow`、规划器的类型检查与几何、
    单线程 `Runtime`。
 2. **最小闭环**：`FileSource`（PSRFITS search）→ `unpack` → `detect` → `fold` → `write(psrfits)`。
-   与 dspsr 同配置对比（无消色散的检测后数据）。
+   与 dspsr 同配置对比（无消色散的检测后数据）。（进行中：前四个节点已完成并与 dspsr 逐值对过，`write(psrfits)` 待做。）
 3. **卷积族**：`convolve` + `dedispersion`、`filterbank`、融合规则、`--print-plan`。
    与 dspsr 默认配置逐 bin 对标。
 4. **两个前端**：兼容模板（§5.3）与 `--flow` 解析器；两者生成的 `Flow` 必须逐节点相同。
@@ -633,22 +642,25 @@ class Source {
 |---|---|---|
 | `Mjd`、`DateTime`（三段式时刻，算术与 PSRCHIVE 逐位一致） | `include/phasotron/core/time.hpp` | 已完成 |
 | `Observation`、`SignalState` | `include/phasotron/core/observation.hpp` | 已完成；`deripple`、PFB 参数待加 |
-| `Phase`、`PhasePredictor`、`Polyco`、`PhaseModel`（`include/phasotron/predict/`，库 `phasotron_predict`） | `include/phasotron/predict/*.hpp` | 已完成；T2PREDICT、`-E` 星历调用外部工具待实现 |
+| `Phase`、`PhasePredictor`、`Polyco`、`PhaseModel`（`include/phasotron/predict/`，库 `phasotron_predict`；相位对远处的参考时刻不丢精度） | `include/phasotron/predict/*.hpp` | 已完成；T2PREDICT、`-E` 星历调用外部工具待实现 |
 | `SignalType`、`Signal`（含 `epoch`/`observation`/`RawPacking`）、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
-| `Node`、`ReduceNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
+| `Node`、`ReduceNode`（每完成一个结果就交给下游的汇）、`SinkNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
 | `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成 |
 | PSRFITS search 读取（`PsrfitsSearchSource`，库 `phasotron_io`，CFITSIO 私有依赖） | `include/phasotron/io/{fits,psrfits_search}.hpp` | 已完成；SIGPROC/DADA 文件、`RingSource`、`DAT_WTS` 通道权重待实现 |
 | `Flow`（图 + 规范字符串） | `include/phasotron/pipeline/flow.hpp` | 已完成；`--flow` 解析器待实现 |
-| `Planner`（类型检查、自动补全、窗口几何、`describe`；Raw 头节点原位读取） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入、子积分表待实现 |
-| `Runtime` | `include/phasotron/pipeline/runtime.hpp` | 单线程已实现；作业池、多设备、`reset()` 调用点待实现 |
+| `Planner`（类型检查、自动补全、窗口几何、`describe`；Raw 头节点原位读取；归约节点必须接到汇上） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入待实现 |
+| `Runtime`（归约节点的结果按完成顺序送给汇） | `include/phasotron/pipeline/runtime.hpp` | 单线程已实现；作业池、多设备、`reset()` 调用点待实现 |
 | `unpack`（1/2/4/8/16-bit，`RawOrder`，`scloffs`，2-bit 非线性表；与 dspsr `FITSUnpacker` 逐值一致） | `include/phasotron/ops/unpack.hpp` | 已完成 |
 | `detect`（intensity/ppqq/pp/qq/power/coherence/stokes；与 dspsr `Detection` 逐位一致） | `include/phasotron/ops/detect.hpp` | 已完成 |
 | 节点注册表与默认转换（`register_builtin_nodes`、`register_default_converters`） | `include/phasotron/ops/registry.hpp`、`include/phasotron/pipeline/defaults.hpp` | 已完成 |
-| 真实节点（`fold`/`convolve`/`filterbank`…）与 `Sink` | — | 待实现 |
+| `fold`（常周期或 polyco；子积分按秒或按周数划分；`Profiles`、`FoldMeta`；与 dspsr `Fold` + `TimeDivide` 一致） | `include/phasotron/ops/fold.hpp` | 已完成；过短的首尾子积分在写出时取舍（`-Lmin`）待实现 |
+| PSRFITS FOLD 写出（`write`）、`convolve`/`filterbank`/`dedispersion` | — | 待实现 |
 | 附加端口（`zero_dm`）、汇合 | — | 待实现（当前每个节点一个主输入） |
 
 测试：`tests/unit/test_flow.cpp`（`ctest -R flow_model`）、`tests/unit/test_nodes.cpp`（`ctest -R nodes`；
-unpack 逐样本对照 PSRFITS 文件字节，detect 对照 dspsr 公式，含 float32 逐步一致性，自动补全、报错路径）。用一组玩具节点覆盖契约的每个部分，
+unpack 逐样本对照 PSRFITS 文件字节，detect 对照 dspsr 公式，含 float32 逐步一致性，自动补全、报错路径）、
+`tests/unit/test_fold.cpp`（`ctest -R fold`；逐样本独立实现为参照，覆盖窗口与作业跨度、落在 bin 边界上的样本、子积分的划分、
+polyco、权重、汇、PSRFITS 文件）。用一组玩具节点覆盖契约的每个部分，
 并以「整条流一次算完」的独立实现为参照，验证结果与作业跨度无关（`0/4/8/16/64/1000`）、未知长度的流、
 带无效样本的权重传播、FPT/TFP 两种布局、多平面、分叉，以及规划期报错的路径。
 

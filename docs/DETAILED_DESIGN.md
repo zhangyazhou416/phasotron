@@ -1079,6 +1079,16 @@ Fold::apply(input):
 - 输出 `PhaseSeries::rate = 1/(pfold/nbin)`，用于下游 bin 宽度。
 - `combine()`：跨块/跨子积分累加 `data/hits/integration_length/ndat_total`；只在同一子积分内使用。
 
+实现（`include/phasotron/ops/fold.hpp`，`Fold : ReduceNode`）与上文的差别：
+
+- 每段样本的相位从流的起点算，不从窗口的起点算；每隔 2^k 个样本（不超过半秒的样本数）重算一次，按绝对样本序号对齐，
+  所以结果与窗口、作业怎样划分无关，逐位相同。
+- 相位不把两个时刻之差压成一个 double：整秒与秒的小数部分各自对周期取模。dspsr 以 MJD 0 为参考时刻时只有约 1 µs 的分辨力，
+  对 1.4 ms 的脉冲星是 3e-4 周。
+- 样本中点恰好落在两个 bin 的边界上时（相差不到 1 ns 或 1e-11 周），归入相位增大方向的 bin，一圈的末尾归 bin 0。
+  留给舍入去决定的话，同一样本会随窗口划分落进不同的 bin；dspsr 的归属随舍入而定。
+- 累加用 float32、按流的先后顺序逐个相加；子积分完成后作为 `Folded` 信号交给下游的 `SinkNode`，没有汇时留在 `results()`。
+
 ### 7.2 nbin 选择
 
 - `-b N` 显式指定；

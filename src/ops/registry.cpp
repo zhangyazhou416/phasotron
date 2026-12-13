@@ -1,9 +1,39 @@
 #include "phasotron/ops/registry.hpp"
 
 #include "phasotron/ops/detect.hpp"
+#include "phasotron/ops/fold.hpp"
 #include "phasotron/ops/unpack.hpp"
+#include "phasotron/predict/polyco.hpp"
+
+#include <cmath>
+#include <memory>
+#include <utility>
 
 namespace phasotron {
+
+namespace {
+
+//! The phase model a fold is given: a constant period (period, in seconds) or a polyco file.
+//! `epoch` is the time of phase zero for a period (dspsr -cepoch) and `phase` the pulse phase at
+//! which bin zero starts (dspsr -p).
+PhaseModel fold_model(const Params& params, const std::string& id) {
+    const bool polyco = params.count("polyco") != 0;
+    const bool period = params.count("period") != 0;
+    if (polyco == period) {
+        throw Error(ErrorCode::InvalidArgument,
+                    id + ": fold with a period (period, in seconds) or a polyco file (polyco), exactly one of them");
+    }
+    const double phase =
+        params.count("phase") != 0 ? require_double(params, "phase", id) : 0.0;
+    if (polyco) {
+        return PhaseModel::from_predictor(
+            std::make_shared<const Polyco>(Polyco::load(params.at("polyco"))), phase);
+    }
+    const Mjd epoch = params.count("epoch") != 0 ? Mjd::from_days(require_double(params, "epoch", id)) : Mjd();
+    return PhaseModel::fixed_period(require_double(params, "period", id), epoch, phase);
+}
+
+} // namespace
 
 void register_builtin_nodes(NodeRegistry& registry) {
     registry.add("unpack", [](const Params& params, const std::string& id) {
@@ -18,6 +48,20 @@ void register_builtin_nodes(NodeRegistry& registry) {
                                         {"intensity", "ppqq", "pp", "qq", "power", "coherence", "stokes"},
                                         "stokes", id);
         return std::unique_ptr<Node>(new Detect(detect_mode(mode), id));
+    });
+    registry.add("fold", [](const Params& params, const std::string& id) {
+        Fold::Schedule schedule;
+        if (params.count("subint") != 0) {
+            schedule.seconds = require_double(params, "subint", id);
+        }
+        if (params.count("turns") != 0) {
+            schedule.turns = require_uint(params, "turns", id);
+        }
+        if (params.count("subint_epoch") != 0) {
+            schedule.epoch = Mjd::from_days(require_double(params, "subint_epoch", id));
+        }
+        return std::unique_ptr<Node>(new Fold(fold_model(params, id), static_cast<int>(require_uint(params, "nbin", id)),
+                                              schedule, id));
     });
 }
 

@@ -6,11 +6,14 @@
 
 namespace phasotron {
 
-//! How a fold maps time to pulse phase: a constant period, or a predictor.
+//! How a fold maps time to phase: a constant period, or a predictor.
 //!
-//! The three functions correspond one to one to what dspsr's Fold and PhaseSeries do, with the
-//! same arithmetic, so that folding the same data gives the same bins. With a predictor, each
-//! of them throws OutOfRange for a time no polynomial set covers.
+//! The functions correspond one to one to what dspsr's Fold and PhaseSeries do, with the same
+//! model, so that folding the same data gives the same bins wherever the two agree on them. The
+//! phase is worked out from the parts of the two epochs rather than from a double number of
+//! seconds between them, so that an epoch far from the data, such as the default of MJD 0, costs
+//! no precision: dspsr's phase from MJD 0 wanders by about a microsecond from one way of
+//! computing it to the next.
 class PhaseModel {
 public:
     PhaseModel() = default;
@@ -30,9 +33,17 @@ public:
     //! The instantaneous period at `time`, in seconds: dspsr's Fold::get_pfold.
     double period(const Mjd& time) const;
 
+    //! Phase at `time` in turns counted from the epoch, not reduced to a fraction. This is what
+    //! a sub-integration schedule in turns is built on. With a constant period it is only as
+    //! precise as a double number of seconds since the epoch; the fold does not need it there.
+    Phase phase(const Mjd& time) const;
+
+    //! The time at which `phase` occurs, the inverse of phase().
+    Mjd iphase(const Phase& phase) const;
+
     //! The last moment at or before `time` at which bin zero starts: dspsr's
-    //! PhaseSeries::get_mid_time(phased = true), which rounds the middle of an integration
-    //! down to a multiple of the period.
+    //! PhaseSeries::get_mid_time(phased = true), which rounds the middle of an integration down
+    //! to a multiple of the period.
     Mjd align_to_bin_zero(const Mjd& time) const;
 
     bool has_predictor() const noexcept { return predictor_ != nullptr; }
@@ -48,6 +59,9 @@ public:
     const std::shared_ptr<const PhasePredictor>& predictor() const noexcept { return predictor_; }
 
 private:
+    friend PhaseModel fixed_period(double, Mjd, double);
+    friend PhaseModel from_predictor(std::shared_ptr<const PhasePredictor>, double);
+
     std::shared_ptr<const PhasePredictor> predictor_;
     double period_ = 0.0;
     Mjd epoch_;

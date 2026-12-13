@@ -2,6 +2,7 @@
 
 set(PHASOTRON_OPS_SOURCES
     detect.cpp
+    fold.cpp
     registry.cpp
     unpack.cpp
 )
@@ -18,6 +19,7 @@ target_include_directories(phasotron_ops
 target_link_libraries(phasotron_ops
     PUBLIC
         phasotron::core
+        phasotron::predict
     PRIVATE
         phasotron_warnings
 )

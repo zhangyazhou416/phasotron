@@ -17,6 +17,7 @@ public:
     void run(Source& source);
 
 private:
+    void connect_results();
     void run_job(const Signal& head);
 
     Plan& plan_;

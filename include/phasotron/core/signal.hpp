@@ -131,6 +131,19 @@ struct RawPacking {
     const float* offsets = nullptr;       // npol * nchan values per row.
 };
 
+//! What a Folded signal holds beyond its samples: one sub-integration of folded profiles. The
+//! samples of the signal are the phase bins, one period of integrated data.
+struct FoldMeta {
+    int nbin = 0;                          // Phase bins in the period: the samples of the signal.
+    const std::uint32_t* hits = nullptr;   // Samples folded into each bin of each (pol, chan) plane; set on
+                                           // the metadata of a Folded signal only.
+    Mjd start_time;                        // Time at which the first sample folded starts.
+    double duration = 0.0;                 // Seconds of samples folded; dspsr's integration_length.
+    Mjd epoch;                             // The middle of the integration, moved back to the start of bin zero.
+    double period = 0.0;                   // The folding period at the middle of the integration, in seconds.
+    double reference_phase = 0.0;          // Pulse phase at which bin zero starts, in turns.
+};
+
 //! One window of data handed to a node.
 //!
 //! Time-domain data is float32. `sample(i)` addresses time sample `i`, counted from the first
@@ -142,7 +155,9 @@ struct RawPacking {
 //! `-history`. Before the start of the stream those slots hold zeros with weight 0.
 //!
 //! `epoch` is the time at which the first valid sample starts, and `observation` describes the
-//! observation the samples belong to; `raw` says how to read the bytes of a Raw signal.
+//! observation the samples belong to; `raw` says how to read the bytes of a Raw signal, and
+//! `folded` what a Folded signal holds. On the slow stream, where each signal is one
+//! sub-integration, the valid region is the whole signal and nothing is carried between calls.
 struct Signal {
     SignalType type;
     Window window;
@@ -150,6 +165,7 @@ struct Signal {
     Mjd epoch;
     const Observation* observation = nullptr;
     const RawPacking* raw = nullptr;    // Raw signals only.
+    const FoldMeta* folded = nullptr;   // Folded signals only.
     BufferRef data;
     BufferRef weights;          // Empty when the signal carries no weights.
     std::uint64_t plane_stride = 0;

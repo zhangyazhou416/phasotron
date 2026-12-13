@@ -106,10 +106,13 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
         place = [&](int from, const SignalType& type, const Observation& in_observation,
                     const std::string& node_kind, const Params& node_params, const std::string& node_id,
                     bool inserted, std::size_t depth) -> int {
-        std::unique_ptr<Node> instance = registry.create(node_kind, node_params, node_id);
+        std::unique_ptr<Node> instance;
         Observation out_observation = in_observation;
         Contract contract;
         try {
+            // A node that cannot even be built, say for want of a parameter, is reported with
+            // its place in the flow like any other.
+            instance = registry.create(node_kind, node_params, node_id);
             contract = instance->contract(type, out_observation);
         } catch (const TypeMismatch& mismatch) {
             const auto converter =
@@ -140,6 +143,7 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
         stage.kind = node_kind;
         stage.auto_inserted = inserted;
         stage.reduce = dynamic_cast<const ReduceNode*>(instance.get()) != nullptr;
+        stage.sink = dynamic_cast<const SinkNode*>(instance.get()) != nullptr;
         stage.in_type = type;
         stage.out_type = contract.out;
         stage.contract = contract;
@@ -165,6 +169,31 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
         stage_of[i] = place(upstream, in_type, in_observation, spec.kind, spec.params, spec.id, false, 0);
     }
 
+    // 1b. Results leave a reduce node one at a time, as whole sub-integrations rather than as
+    //     windows: only a sink can take them, and a sink can take nothing else.
+    for (const Plan::Stage& stage : plan.stages_) {
+        if (stage.upstream < 0) {
+            if (stage.sink) {
+                throw Error(ErrorCode::InvalidArgument, "error[flow]: " + stage.id +
+                                                            " has no input: a sink takes the results of a fold");
+            }
+            continue;
+        }
+        const Plan::Stage& feed = plan.stages_[static_cast<std::size_t>(stage.upstream)];
+        const std::string path = path_to(plan.stages_, stage.upstream) + " -> " + stage.id;
+        if (feed.reduce && !stage.sink) {
+            throw Error(ErrorCode::InvalidArgument,
+                        "error[flow]: " + stage.id + " is fed by " + feed.id +
+                            ", which produces sub-integrations one at a time; only a sink can take these\n  path: " +
+                            path);
+        }
+        if (stage.sink && !feed.reduce) {
+            throw Error(ErrorCode::InvalidArgument,
+                        "error[flow]: " + stage.id + " takes the results of a fold (or another reduce node), but " +
+                            feed.id + " produces a stream of samples\n  path: " + path);
+        }
+    }
+
     // 2. Window geometry: compose lookback, ratio and alignment along the flow.
     std::uint64_t base = source.caps().resolution;
     std::uint64_t lookback = 0;
@@ -173,7 +202,7 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
         const Rational in_rate =
             stage.upstream < 0 ? Rational{1, 1} : plan.stages_[static_cast<std::size_t>(stage.upstream)].out_rate;
         stage.in_rate = in_rate;
-        if (stage.reduce) {
+        if (stage.reduce || stage.sink) {
             stage.out_rate = in_rate;
             continue;
         }
@@ -200,7 +229,7 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
     // 3. Buffers: one input window and one output window per stream stage.
     for (std::size_t i = 0; i < plan.stages_.size(); ++i) {
         Plan::Stage& stage = plan.stages_[i];
-        if (stage.reduce) {
+        if (stage.reduce || stage.sink) {
             continue;
         }
         if (stage.in_type.dtype != DType::Float32) {
@@ -262,8 +291,8 @@ std::string Plan::describe() const {
         const std::string types = to_string(stage.in_type) + " -> " + to_string(stage.out_type);
         out << pad(std::to_string(i), 3)
             << pad(stage.id + (stage.auto_inserted ? " [auto]" : ""), node_width);
-        if (stage.reduce) {
-            out << pad(types, type_width) << "reduce\n";
+        if (stage.reduce || stage.sink) {
+            out << pad(types, type_width) << (stage.reduce ? "reduce" : "sink") << '\n';
             continue;
         }
         out << pad(types, type_width) << pad(std::to_string(stage.contract.lookback), 9)

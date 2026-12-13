@@ -267,23 +267,56 @@ void test_fixed_period_model() {
     CHECK(near(shifted.reference_phase(), 0.1, 1e-15));
     CHECK(near(shifted.phi(epoch.add_seconds(0.125)), 0.15, 1e-12));
 
-    // Without an epoch the period is counted from MJD 0, as dspsr does with -c alone. The
-    // middle of an integration then lands one period early: the same effect dspsr shows.
+    // Without an epoch the period is counted from MJD 0, as dspsr does with -c alone. The period
+    // is the double nearest to 0.1, longer by 5.6e-17, so by MJD 58000 bin zero has drifted
+    // 2.8e-7 s later: the middle of an integration at 5.0 s falls that much short of a whole
+    // number of turns and is stamped one period earlier. dspsr writes the same 4.900000278 s.
     const PhaseModel from_zero = PhaseModel::fixed_period(0.1);
     const Mjd mid(58000, 0, 5.0);
     const Mjd aligned = from_zero.align_to_bin_zero(mid);
     CHECK(aligned <= mid);
-    CHECK(near(aligned.seconds_since(Mjd(58000, 0, 0.0)), 4.9, 1e-6));
+    CHECK(near(aligned.seconds_since(Mjd(58000, 0, 0.0)), 4.900000278177481, 1e-12));
+    const double aligned_phi = from_zero.phi(aligned);
+    CHECK(near(aligned_phi - std::round(aligned_phi), 0.0, 1e-12));
 
     // With an epoch the middle of an integration rounds down to a start of bin zero exactly.
     const Mjd exact = model.align_to_bin_zero(epoch.add_seconds(5.225));
-    CHECK(near(exact.seconds_since(epoch), 5.2, 1e-6));
+    CHECK(exact.seconds_since(epoch) == 0.1 * 52);
+    // With bin zero at phase 0.1, the starts of bin zero are at 5.01, 5.11, ... s: the last
+    // before 5.225 s is 5.21 s, and the phase there is a whole number.
     const PhaseModel tenth = PhaseModel::fixed_period(0.1, epoch, 0.1);
     const Mjd tenth_aligned = tenth.align_to_bin_zero(epoch.add_seconds(5.225));
     CHECK(tenth_aligned <= epoch.add_seconds(5.225));
-    CHECK(near(tenth_aligned.seconds_since(epoch), 5.19, 1e-6));
+    CHECK(near(tenth_aligned.seconds_since(epoch), 5.21, 1e-12));
+    const double tenth_phi = tenth.phi(tenth_aligned);
+    CHECK(near(tenth_phi - std::round(tenth_phi), 0.0, 1e-12));
 
     CHECK(!PhaseModel().valid());
+}
+
+void test_far_epoch_precision() {
+    testkit::section("phase model: precision of an epoch as far off as MJD 0");
+    // The phase of MJD 58000 plus so many seconds under a period of 1.4 ms counted from MJD 0,
+    // worked out in exact arithmetic.
+    const PhaseModel model = PhaseModel::fixed_period(0.0014);
+    CHECK(near(model.phi(Mjd(58000, 12345, 0.678901234)), 0.643774940385286, 1e-12));
+    CHECK(near(model.phi(Mjd(58000, 86399, 0.9999995)), 0.285393512351323, 1e-12));
+    // The time as a single double of seconds since MJD 0, the way dspsr takes it, is off by
+    // 3e-4 of a turn here: a third of a bin in 1024.
+    const double single = std::fmod(Mjd(58000, 12345, 0.678901234).in_seconds(), 0.0014) / 0.0014;
+    CHECK(std::fabs(single - 0.643774940385286) > 1e-4);
+    const Mjd aligned = model.align_to_bin_zero(Mjd(58000, 12345, 0.678901234));
+    const double aligned_phi = model.phi(aligned);
+    CHECK(near(aligned_phi - std::round(aligned_phi), 0.0, 1e-12));
+
+    // A period that is an exact binary fraction makes the right answer plain: MJD 58000 is a
+    // whole number of 1/1024 s, so the phase is the fraction of a second times 1024, and the
+    // start of bin zero is that fraction rounded down to a multiple of 1/1024 s.
+    const PhaseModel binary = PhaseModel::fixed_period(1.0 / 1024);
+    const Mjd time(58000, 12345, 0.678901234);
+    CHECK(binary.phi(time) == std::fmod(0.678901234 * 1024.0, 1.0));
+    CHECK(binary.align_to_bin_zero(time) == Mjd(58000, 12345, 0.6787109375));
+    CHECK(binary.phi(Mjd(58000, 0, 0.0)) == 0.0);
 }
 
 void test_predictor_model() {
@@ -319,6 +352,7 @@ int main() {
     test_parse();
     test_evaluation();
     test_fixed_period_model();
+    test_far_epoch_precision();
     test_predictor_model();
     return testkit::report("predict");
 }

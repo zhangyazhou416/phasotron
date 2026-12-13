@@ -79,14 +79,50 @@ public:
 };
 
 //! A node that accumulates many windows into results instead of producing a window.
-//! The runtime always feeds it in stream order.
+//!
+//! The runtime always feeds it in stream order, in one thread. Each completed result is handed
+//! to the nodes downstream as a Folded signal, one sub-integration at a time; a node that keeps
+//! its results itself does not have to emit any.
 class ReduceNode : public Node {
 public:
+    //! Where a result goes. The signal is valid only during the call.
+    using Emitter = std::function<void(const Signal&)>;
+
     void process(const Signal& in, Signal& /*out*/) final {
         accumulate(in);
     }
 
     virtual void accumulate(const Signal& in) = 0;
+
+    //! Whether anything receives the results as they complete.
+    bool emitting() const noexcept { return static_cast<bool>(emitter_); }
+
+    //! Set where the results go. The runtime does this for the sink nodes downstream.
+    void send_to(Emitter emitter) {
+        emitter_ = std::move(emitter);
+    }
+
+protected:
+    //! Hand a completed result to whatever receives results.
+    void emit(const Signal& result) {
+        if (emitter_) {
+            emitter_(result);
+        }
+    }
+
+private:
+    Emitter emitter_;
+};
+
+//! A node that receives the results of a ReduceNode one at a time, in stream order, and produces
+//! nothing: the end of a flow, such as writing sub-integrations to a file.
+class SinkNode : public Node {
+public:
+    void process(const Signal& in, Signal& /*out*/) final {
+        take(in);
+    }
+
+    virtual void take(const Signal& result) = 0;
 };
 
 //! Stream nodes accept float32 time series only; raw data has to be unpacked first.

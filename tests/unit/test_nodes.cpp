@@ -1013,7 +1013,7 @@ void test_registry() {
     testkit::section("registry: parameters");
     NodeRegistry nodes;
     phasotron::register_builtin_nodes(nodes);
-    CHECK(nodes.kinds() == std::vector<std::string>({"detect", "unpack"}));
+    CHECK(nodes.kinds() == std::vector<std::string>({"detect", "fold", "unpack"}));
 
     PsrfitsSearchSource source(kData + "search_8bit_1pol.fits");
     Observation meta = source.observation();

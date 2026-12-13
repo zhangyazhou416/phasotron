@@ -184,7 +184,34 @@ void propagate_weights(const Plan::Stage& stage, const Signal& in, Signal& out) 
 
 } // namespace
 
+//! Every reduce node hands its results to the sink nodes that are fed by it.
+void Runtime::connect_results() {
+    std::vector<Plan::Stage>& stages = plan_.stages();
+    for (std::size_t i = 0; i < stages.size(); ++i) {
+        Plan::Stage& producer = stages[i];
+        if (!producer.reduce) {
+            continue;
+        }
+        std::vector<SinkNode*> sinks;
+        for (Plan::Stage& stage : stages) {
+            if (stage.sink && stage.upstream == static_cast<int>(i)) {
+                sinks.push_back(static_cast<SinkNode*>(stage.node.get()));
+            }
+        }
+        if (sinks.empty()) {
+            continue;
+        }
+        static_cast<ReduceNode*>(producer.node.get())
+            ->send_to([sinks](const Signal& result) {
+                for (SinkNode* sink : sinks) {
+                    sink->take(result);
+                }
+            });
+    }
+}
+
 void Runtime::run(Source& source) {
+    connect_results();
     const std::uint64_t total = source.total_samples();
     const std::uint64_t span = plan_.job_span();
     for (std::uint64_t seq = 0;; ++seq) {
@@ -211,6 +238,9 @@ void Runtime::run_job(const Signal& head) {
     std::vector<Signal> outputs(plan_.stages().size());
     for (std::size_t i = 0; i < plan_.stages().size(); ++i) {
         Plan::Stage& stage = plan_.stages()[i];
+        if (stage.sink) {
+            continue;   // Fed by a reduce node, through the connection made in connect_results().
+        }
         const Signal& feed = stage.upstream < 0 ? head : outputs[static_cast<std::size_t>(stage.upstream)];
         if (stage.reduce) {
             stage.node->process(feed, outputs[i]);

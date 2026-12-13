@@ -20,6 +20,7 @@ public:
         std::string kind;
         bool auto_inserted = false;         // Added by the planner rather than written by the user.
         bool reduce = false;                // A ReduceNode: it accumulates instead of producing a window.
+        bool sink = false;                  // A SinkNode: it takes the results of a reduce node, one at a time.
         SignalType in_type;
         SignalType out_type;
         Contract contract;
