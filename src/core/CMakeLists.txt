@@ -1,7 +1,9 @@
-# [L0] phasotron_core — data model, MJD, errors, and spdlog logging.
+# [L0] phasotron_core — data model, signals, errors, and spdlog logging.
 
 set(PHASOTRON_CORE_SOURCES
+    buffer.cpp
     log.cpp
+    signal.cpp
 )
 
 if(NOT PHASOTRON_SPDLOG_SYSTEM)

@@ -4,27 +4,11 @@
 // thing to land and must be buildable/testable before the rest of the tree.
 // When Catch2 is vendored in Phase 0, these checks move into a TEST_CASE.
 
-#include <cstdio>
-#include <string>
+#include "check.hpp"
 
 #include "internal/log_macros.hpp"
 #include "phasotron/core/error.hpp"
 #include "phasotron/core/log.hpp"
-
-namespace {
-
-int failures = 0;
-
-#define CHECK(condition)                                                       \
-    do {                                                                       \
-        if (!(condition)) {                                                    \
-            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__,      \
-                         __LINE__, #condition);                                \
-            ++failures;                                                        \
-        }                                                                      \
-    } while (0)
-
-} // namespace
 
 int main() {
     using phasotron::Error;
@@ -78,10 +62,5 @@ int main() {
     PHASOTRON_LOG_WARN("test", "warning message");
     phasotron::log::flush();
 
-    if (failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", failures);
-        return 1;
-    }
-    std::printf("log smoke test passed\n");
-    return 0;
+    return testkit::report("log smoke test");
 }

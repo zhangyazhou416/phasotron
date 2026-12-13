@@ -1,7 +1,16 @@
 add_executable(test_log unit/test_log.cpp)
+target_include_directories(test_log PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
 target_link_libraries(test_log PRIVATE
     phasotron::core
     phasotron_warnings
     phasotron_internal_logging
 )
 add_test(NAME log_smoke COMMAND test_log)
+
+add_executable(test_flow unit/test_flow.cpp)
+target_include_directories(test_flow PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
+target_link_libraries(test_flow PRIVATE
+    phasotron::pipeline
+    phasotron_warnings
+)
+add_test(NAME flow_model COMMAND test_flow)
