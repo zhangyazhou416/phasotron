@@ -830,6 +830,17 @@ class FftBackend {
 - 归一化统一放在逆变换后，避免不同后端差异；
 - 输入/输出 `float` 连续、64B 对齐；复数以 `(re,im)` 交错存放。
 
+实现（`src/internal/fft.hpp`，`src/ops/fft.cpp`）与上文的差别：
+
+- 没有带虚函数的 `FftBackend` 类，是 `phasotron::fft` 里的四个自由函数：`real_to_complex`、`complex_to_real`、
+  `complex_to_complex`、`inverse_complex_to_complex`。哪个库来算在构建期决定：默认 PocketFFT，`PHASOTRON_WITH_FFTW3=ON`
+  时是 FFTW3f。所以没有虚调用，也不需要运行期切换；它是 ops 层的私有细节，不单独成一个库。
+- 约定只有一套：正变换是直接求和，逆变换乘 1/n，哪个库来算都一样。复数是交错的两个 float，`in` 与 `out` 不重叠，
+  不要求对齐。dspsr 的 `FTransform` 两个方向的变换都不归一。
+- PocketFFT 取自上游 `cpp` 分支的 `2b80f5e8`，放在 `third_party/pocketfft/`，只被 `src/ops/fft.cpp` 包含，以
+  `POCKETFFT_NO_MULTITHREADING` 编译：并行放在作业一级，不在一次变换的内部。
+- FFTW3f 的 plan 按变换种类和长度缓存，加锁创建，可以在多个线程里同时执行。
+
 ### 5.3 Convolution / Response / PlasmaResponse
 
 `Convolution` 是所有频域处理的基类，参数：

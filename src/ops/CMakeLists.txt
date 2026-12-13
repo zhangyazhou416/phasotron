@@ -3,6 +3,7 @@
 
 set(PHASOTRON_OPS_SOURCES
     detect.cpp
+    fft.cpp
     fold.cpp
     registry.cpp
     unpack.cpp
@@ -16,6 +17,8 @@ target_include_directories(phasotron_ops
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
 )
 
 target_link_libraries(phasotron_ops
@@ -25,6 +28,7 @@ target_link_libraries(phasotron_ops
     PRIVATE
         phasotron::io
         phasotron_warnings
+        phasotron_internal_fft
 )
 
 # The kernels do their arithmetic in float32 one operation at a time, as dspsr does. Without this

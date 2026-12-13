@@ -23,7 +23,7 @@
 
 ```bash
 cmake --preset debug && cmake --build --preset debug -j
-ctest --preset debug        # 9 个：log_smoke、time_model、predict、dada、psrfits_search、nodes、fold、write、flow_model
+ctest --preset debug        # 10 个：log_smoke、time_model、predict、fft、dada、psrfits_search、nodes、fold、write、flow_model
 ```
 
 预设：`debug`、`release`、`asan`（ASan + UBSan）。依赖 CMake ≥ 3.18、C++17 编译器与 CFITSIO（PSRFITS 读写）。

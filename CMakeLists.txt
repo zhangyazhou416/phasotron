@@ -38,9 +38,9 @@ option(BUILD_SHARED_LIBS              "Build shared libraries instead of static 
 option(PHASOTRON_USE_SYSTEM_DEPS      "Prefer system libraries over vendored third_party/" OFF)
 option(PHASOTRON_BUILD_TESTS          "Build unit and regression tests" ON)
 option(PHASOTRON_ENABLE_SANITIZERS    "Enable ASan + UBSan (GCC/Clang)" OFF)
+option(PHASOTRON_WITH_FFTW3           "Use FFTW3f backend instead of bundled PocketFFT" OFF)
 # Reserved for later phases:
 option(PHASOTRON_WITH_OPENMP          "Enable OpenMP parallelization if available" ON)
-option(PHASOTRON_WITH_FFTW3           "Use FFTW3f backend instead of bundled PocketFFT" OFF)
 option(PHASOTRON_ENABLE_PSRDADA       "Enable real-time DADA input via PSRDADA" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")

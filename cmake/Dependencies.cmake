@@ -1,7 +1,7 @@
 # Offline-first dependency wiring.
 #
-# Covers the L0 logging backend (spdlog) and CFITSIO for the L1 I/O layer. PocketFFT and Catch2
-# are added in the phases where their layers land.
+# Covers the L0 logging backend (spdlog), CFITSIO for the L1 I/O layer, and the FFT for the L3
+# operations that go between time and frequency. Catch2 is added in the phase where it lands.
 
 include_guard(GLOBAL)
 
@@ -72,3 +72,39 @@ endif()
 
 message(STATUS "Phasotron: CFITSIO include: ${CFITSIO_INCLUDE_DIR}")
 message(STATUS "Phasotron: CFITSIO library: ${CFITSIO_LIBRARY}")
+
+# ---------------------------------------------------------------------------
+# FFT (the convolution and the filterbank in the L3 operations layer)
+#   Default: the header-only PocketFFT in third_party/, included by src/ops/fft.cpp alone and
+#   compiled without its threading, because Phasotron runs jobs in parallel, not the inside of
+#   a transform. With PHASOTRON_WITH_FFTW3 the system FFTW3f computes the transforms instead.
+# ---------------------------------------------------------------------------
+add_library(phasotron_internal_fft INTERFACE)
+
+if(PHASOTRON_WITH_FFTW3)
+
+    find_path(FFTW3_INCLUDE_DIR fftw3.h)
+    find_library(FFTW3F_LIBRARY NAMES fftw3f)
+    if(NOT FFTW3_INCLUDE_DIR OR NOT FFTW3F_LIBRARY)
+        message(FATAL_ERROR
+            "PHASOTRON_WITH_FFTW3 needs FFTW3 (fftw3.h and libfftw3f). Install it, or point "
+            "FFTW3_INCLUDE_DIR and FFTW3F_LIBRARY at it.")
+    endif()
+    target_include_directories(phasotron_internal_fft SYSTEM INTERFACE "${FFTW3_INCLUDE_DIR}")
+    target_link_libraries(phasotron_internal_fft INTERFACE "${FFTW3F_LIBRARY}")
+    target_compile_definitions(phasotron_internal_fft INTERFACE PHASOTRON_HAVE_FFTW3=1)
+    message(STATUS "Phasotron: FFT backend FFTW3f (${FFTW3F_LIBRARY})")
+
+else()
+
+    if(NOT EXISTS "${PHASOTRON_THIRD_PARTY_DIR}/pocketfft/pocketfft_hdronly.h")
+        message(FATAL_ERROR
+            "Phasotron bundles PocketFFT in third_party/pocketfft, where pocketfft_hdronly.h is "
+            "missing; restore it, see third_party/pocketfft/README.md, or set PHASOTRON_WITH_FFTW3.")
+    endif()
+    target_include_directories(phasotron_internal_fft SYSTEM INTERFACE
+        "${PHASOTRON_THIRD_PARTY_DIR}/pocketfft")
+    target_compile_definitions(phasotron_internal_fft INTERFACE POCKETFFT_NO_MULTITHREADING)
+    message(STATUS "Phasotron: FFT backend PocketFFT (third_party/pocketfft)")
+
+endif()

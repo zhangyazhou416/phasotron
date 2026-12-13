@@ -683,6 +683,7 @@ class Source {
 | `write`（`WriteArchive : SinkNode`；`file`、`command`、`float32`、`overwrite`、`Lmin`） | `include/phasotron/ops/write.hpp` | 已完成 |
 | `psrfold`（最薄的前端：命令行变成 `fold | write` 的 `Flow`） | `apps/psrfold.cpp` | 已实现 `-b -c -E -cepoch -L -Lepoch -Lmin -o -O --float32 --print-plan -v`，读 PSRFITS search 与 DADA 文件，
 `-cepoch`、`-Lepoch` 接受 MJD 或 `start`；其余选项随卷积族和 `--flow` 解析器来 |
+| FFT（`phasotron::fft`：内置 PocketFFT，或 `PHASOTRON_WITH_FFTW3=ON` 时 FFTW3f；正变换求和、逆变换乘 1/n） | `src/internal/fft.hpp`、`src/ops/fft.cpp`、`third_party/pocketfft/` | 已完成 |
 | `convolve`/`filterbank`/`dedispersion` | — | 待实现 |
 | 附加端口（`zero_dm`）、汇合 | — | 待实现（当前每个节点一个主输入） |
 
@@ -692,7 +693,8 @@ unpack 逐样本对照 PSRFITS 文件字节，detect 对照 dspsr 公式，含 f
 polyco、权重、汇、PSRFITS 文件）、`tests/unit/test_write.cpp`（`ctest -R write`；每个 bin 的均值都能事先写出的数据，
 核对档案头、时间戳、权重、16-bit 与 float32 的数据，再与 dspsr 对两个 8-bit 文件和 DADA 基带文件写出的档案
 `tests/data/psrfits/dspsr_8bit_*.ar`、`tests/data/dada/dspsr_baseband_2pol.ar` 逐值对比）、
-`tests/unit/test_dada.cpp`（`ctest -R dada`；头文件的每个键、dspsr `BitTable` 的电平表逐一算出为参照、时间、字节对齐的
+`tests/unit/test_fft.cpp`（`ctest -R fft`；两种后端跑同一份：含义对照直接写出的求和与几个已知的变换，每个逆变换撤销
+正变换，长度含 2 的幂与其它数，多线程同时调用）、`tests/unit/test_dada.cpp`（`ctest -R dada`；头文件的每个键、dspsr `BitTable` 的电平表逐一算出为参照、时间、字节对齐的
 读取、经规划器折叠写出）。用一组玩具节点覆盖契约的每个部分，
 并以「整条流一次算完」的独立实现为参照，验证结果与作业跨度无关（`0/4/8/16/64/1000`）、未知长度的流、
 带无效样本的权重传播、FPT/TFP 两种布局、多平面、分叉，以及规划期报错的路径。
