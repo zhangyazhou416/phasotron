@@ -52,6 +52,15 @@ void copy_weights(Signal& dst, std::int64_t dst_at, const Signal& src, std::int6
     }
 }
 
+//! Give every sample of the valid region of `signal` the weight 1.
+void fill_weights(Signal& signal, std::uint64_t count) {
+    for (int pol = 0; pol < signal.type.npol; ++pol) {
+        for (int chan = 0; chan < signal.type.nchan; ++chan) {
+            std::fill_n(signal.weight(0, chan, pol), static_cast<std::size_t>(count), std::uint16_t(1));
+        }
+    }
+}
+
 //! Set the data, and the weights when there are any, of `count` samples starting at `at` to zero.
 void zero_samples(Signal& signal, std::int64_t at, std::uint64_t count) {
     if (count == 0) {
@@ -126,20 +135,28 @@ Signal stage_window(Plan::Stage& stage, const Signal& feed) {
     Signal in = input_window(stage);
     in.epoch = feed.epoch;
     in.observation = feed.observation;
-    if (!feed.weights.empty()) {
+    // A stage that looks back weighs an input that carries no weights: its first outputs depend
+    // on the zeros before the start of the stream, and must not pass for valid.
+    const bool weighed = !feed.weights.empty() ||
+                         (lookback != 0 && stage.contract.weights != WeightRule::Drop);
+    if (weighed) {
         in.weights = stage.in_weights.ref();
     }
     // Where the samples to keep sit now, counted from the valid region of the previous window.
     const std::int64_t kept_at = static_cast<std::int64_t>(stage.buffered) - lookback - history;
     copy_samples(in, -history, in, kept_at, static_cast<std::uint64_t>(history));
-    if (!in.weights.empty()) {
+    if (weighed) {
         copy_weights(in, -history, in, kept_at, static_cast<std::uint64_t>(history));
     }
     zero_samples(in, -lookback, lookback - history);
     const std::uint64_t in_span = feed.window.size();
     copy_samples(in, 0, feed, 0, in_span);
-    if (!in.weights.empty()) {
-        copy_weights(in, 0, feed, 0, in_span);
+    if (weighed) {
+        if (feed.weights.empty()) {
+            fill_weights(in, in_span);
+        } else {
+            copy_weights(in, 0, feed, 0, in_span);
+        }
     }
     stage.buffered = stage.contract.lookback + in_span;
     in.window = Window{stage.consumed, stage.consumed + in_span};

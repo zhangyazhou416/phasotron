@@ -20,12 +20,13 @@ namespace toy {
 
 //! A synthetic source that emits float32 directly, so no unpacking is needed.
 //! Sample i of plane (pol, chan) has the value i + 100 * chan + 1000 * pol; the samples listed
-//! in `invalid` get weight 0. `known_total = false` mimics a stream of unknown length.
+//! in `invalid` get weight 0. `known_total = false` mimics a stream of unknown length, and
+//! `weighed = false` a source that says nothing about which samples are valid.
 class Ramp : public phasotron::Source {
 public:
     Ramp(std::uint64_t count, phasotron::TimeLayout layout = phasotron::TimeLayout::FPT, int nchan = 1,
-         int npol = 1, std::vector<std::uint64_t> invalid = {}, bool known_total = true)
-        : type_(make_type(layout, nchan, npol)), count_(count), known_total_(known_total) {
+         int npol = 1, std::vector<std::uint64_t> invalid = {}, bool known_total = true, bool weighed = true)
+        : type_(make_type(layout, nchan, npol)), count_(count), known_total_(known_total), weighed_(weighed) {
         const std::uint64_t planes = type_.planes();
         data_.resize(static_cast<std::size_t>(count * planes));
         weights_.assign(static_cast<std::size_t>(count * planes), 1);
@@ -74,19 +75,23 @@ public:
             out.data = phasotron::BufferRef{data_.data() + static_cast<std::size_t>(sample),
                                             static_cast<std::size_t>(count * planes) * sizeof(float),
                                             phasotron::Space::Host};
+        out.plane_stride = count_;
+        if (weighed_) {
             out.weights = phasotron::BufferRef{weights_.data() + static_cast<std::size_t>(sample),
                                                static_cast<std::size_t>(count * planes) * sizeof(std::uint16_t),
                                                phasotron::Space::Host};
-            out.plane_stride = count_;
-        } else {
-            const std::uint64_t frame = planes;
-            out.data = phasotron::BufferRef{data_.data() + static_cast<std::size_t>(sample * frame),
-                                            static_cast<std::size_t>(count * frame) * sizeof(float),
-                                            phasotron::Space::Host};
+        }
+    } else {
+        const std::uint64_t frame = planes;
+        out.data = phasotron::BufferRef{data_.data() + static_cast<std::size_t>(sample * frame),
+                                        static_cast<std::size_t>(count * frame) * sizeof(float),
+                                        phasotron::Space::Host};
+        if (weighed_) {
             out.weights = phasotron::BufferRef{weights_.data() + static_cast<std::size_t>(sample),
                                                static_cast<std::size_t>(count) * sizeof(std::uint16_t),
                                                phasotron::Space::Host};
         }
+    }
         out.weight_stride = count_;
         return true;
     }
@@ -150,6 +155,7 @@ private:
     phasotron::Observation observation_ = make_observation();
     std::uint64_t count_;
     bool known_total_;
+    bool weighed_;
     std::vector<float> data_;
     std::vector<std::uint16_t> weights_;
 };

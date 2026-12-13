@@ -283,6 +283,22 @@ void test_weights() {
     for (const std::uint64_t span : {std::uint64_t{4}, std::uint64_t{16}, std::uint64_t{1000}}) {
         CHECK(same(run(gappy, span), reference(gappy, settings)));
     }
+
+    // A source that says nothing about which samples are valid. The first n-1 outputs of the
+    // boxcar still depend on samples before the stream started, so the node that looks back
+    // weighs its input from there on: they are left out of the fold as they are with a source
+    // that brings weights.
+    toy::Ramp bare(37, TimeLayout::FPT, 1, 1, {}, true, false);
+    toy::Ramp bare_fpt(37, TimeLayout::TFP, 2, 2, {}, true, false);
+    for (const std::uint64_t span : {std::uint64_t{4}, std::uint64_t{8}, std::uint64_t{1000}}) {
+        CHECK(same(run(bare, span), reference(bare, settings)));
+    }
+    {
+        Plan plan = compile(chain(settings), bare_fpt, 8);
+        phasotron::Runtime runtime(plan);
+        runtime.run(bare_fpt);
+        CHECK(same(Folded{histogram(plan).sums(), histogram(plan).hits()}, reference(bare_fpt, settings)));
+    }
 }
 
 void test_planes_and_layouts() {
