@@ -1,0 +1,11 @@
+# Build trees and editor/LSP artifacts
+build/
+build-*/
+compile_commands.json
+.cache/
+.clice/
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~
