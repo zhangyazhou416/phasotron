@@ -26,7 +26,7 @@ cmake --preset debug && cmake --build --preset debug -j
 ctest --preset debug        # log_smoke、flow_model
 ```
 
-预设：`debug`、`release`、`asan`（ASan + UBSan）。当前只依赖 CMake ≥ 3.18 与 C++17 编译器。
+预设：`debug`、`release`、`asan`（ASan + UBSan）。依赖 CMake ≥ 3.18、C++17 编译器与 CFITSIO（PSRFITS 读写）。
 
 ## 处理流程模型
 

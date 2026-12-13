@@ -564,6 +564,13 @@ class FileSeries {
 7. `seek_sample`：换算到 SUBINT 行与行内字节偏移；多行/跨行读由 `read_bytes` 循环处理。
 8. 结束条件：`NAXIS2` 行耗尽或 `current_sample >= total_samples`。
 
+实现（`src/io/psrfits_search.cpp`，`PsrfitsSearchSource : Source`）：源不解释字节，只交出 Raw 信号——
+`data` 指向窗口覆盖的那段 `DATA` 字节，`RawPacking` 给出 `ZERO_OFF`、`SIGNINT`、每行的样本数与
+`DAT_SCL`/`DAT_OFFS`（按 `ipol*nchan+ichan` 排列）。任意窗口一次 `fits_read_col_byt` 读出所跨的整行，
+再切出窗口；`resolution` 取「一个字节边界多少个样本」（`8 / gcd(8, NCHAN·NPOL·NBITS)`），不再要求整行对齐。
+`DAT_FREQ` 取第一行，通道中心频率与 `OBSFREQ` 用其平均；`DM < 0` 视为未消色散，记 0。
+1/2/4-bit 字节内高位在前（与 dspsr 的 `FITSUnpacker` 一致），16-bit 按 FITS 大端。
+
 ### 4.4 SIGPROC filterbank 读取
 
 - 解析二进制头：`HEADER_START` / 键值 / `HEADER_END`；字符串为 `int32` 长度 + 字节。

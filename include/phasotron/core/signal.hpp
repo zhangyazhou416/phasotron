@@ -110,7 +110,7 @@ struct BufferRef {
     bool empty() const noexcept { return data == nullptr; }
 };
 
-//! How the bytes of a Raw signal encode their samples, packed LSB-first in the time layout
+//! How the bytes of a Raw signal encode their samples, packed most significant bits first in the time layout
 //! given by the signal type. A packing describes the one window it is attached to.
 struct RawPacking {
     bool big_endian = false;              // Multi-byte values are stored most significant byte first.

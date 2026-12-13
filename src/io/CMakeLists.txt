@@ -1,14 +1,32 @@
-# [L1] phasotron_io — sources, formats and writers.
-#
-# Header-only until the first reader lands: for now it holds the Source interface that the
-# planner and the runtime are written against.
+# [L1] phasotron_io — where data enters and leaves: the Source interface and the PSRFITS
+# search-mode reader. CFITSIO is an implementation detail and is not linked publicly.
 
-add_library(phasotron_io INTERFACE)
-add_library(phasotron::io ALIAS phasotron_io)
-
-target_include_directories(phasotron_io INTERFACE
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+set(PHASOTRON_IO_SOURCES
+    fits.cpp
+    psrfits_search.cpp
 )
 
-target_link_libraries(phasotron_io INTERFACE phasotron::core)
+add_library(phasotron_io ${PHASOTRON_IO_SOURCES})
+add_library(phasotron::io ALIAS phasotron_io)
+
+target_include_directories(phasotron_io
+    PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        ${CFITSIO_INCLUDE_DIR}
+)
+
+target_link_libraries(phasotron_io
+    PUBLIC
+        phasotron::core
+    PRIVATE
+        phasotron_warnings
+        ${CFITSIO_LIBRARY}
+)
+
+set_target_properties(phasotron_io PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+    EXPORT_NAME io
+)

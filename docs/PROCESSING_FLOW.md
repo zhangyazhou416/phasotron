@@ -635,7 +635,8 @@ class Source {
 | `Phase`、`PhasePredictor`、`Polyco`、`PhaseModel`（`include/phasotron/predict/`，库 `phasotron_predict`） | `include/phasotron/predict/*.hpp` | 已完成；T2PREDICT、`-E` 星历调用外部工具待实现 |
 | `SignalType`、`Signal`（含 `epoch`/`observation`/`RawPacking`）、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
 | `Node`、`ReduceNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
-| `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成；`FileSource`/`RingSource` 待实现 |
+| `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成 |
+| PSRFITS search 读取（`PsrfitsSearchSource`，库 `phasotron_io`，CFITSIO 私有依赖） | `include/phasotron/io/{fits,psrfits_search}.hpp` | 已完成；SIGPROC/DADA 文件、`RingSource`、`DAT_WTS` 通道权重待实现 |
 | `Flow`（图 + 规范字符串） | `include/phasotron/pipeline/flow.hpp` | 已完成；`--flow` 解析器待实现 |
 | `Planner`（类型检查、自动补全、窗口几何、`describe`） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入、子积分表待实现 |
 | `Runtime` | `include/phasotron/pipeline/runtime.hpp` | 单线程已实现；作业池、多设备、`reset()` 调用点待实现 |

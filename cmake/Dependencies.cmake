@@ -1,7 +1,7 @@
 # Offline-first dependency wiring.
 #
-# For now this covers the L0 logging backend (spdlog). CFITSIO, CLI11,
-# PocketFFT and Catch2 are added in the phases where their layers land.
+# Covers the L0 logging backend (spdlog) and CFITSIO for the L1 I/O layer. PocketFFT and Catch2
+# are added in the phases where their layers land.
 
 include_guard(GLOBAL)
 
@@ -56,3 +56,19 @@ else()
     message(STATUS "Phasotron: using offline vendored spdlog (third_party/spdlog)")
 
 endif()
+
+# ---------------------------------------------------------------------------
+# CFITSIO (PSRFITS input and output)
+#   The only system-level dependency; used by phasotron_io.
+# ---------------------------------------------------------------------------
+find_path(CFITSIO_INCLUDE_DIR fitsio.h)
+find_library(CFITSIO_LIBRARY NAMES cfitsio)
+
+if(NOT CFITSIO_INCLUDE_DIR OR NOT CFITSIO_LIBRARY)
+    message(FATAL_ERROR
+        "Phasotron needs CFITSIO (fitsio.h and libcfitsio). Install it, or point "
+        "CFITSIO_INCLUDE_DIR and CFITSIO_LIBRARY at it.")
+endif()
+
+message(STATUS "Phasotron: CFITSIO include: ${CFITSIO_INCLUDE_DIR}")
+message(STATUS "Phasotron: CFITSIO library: ${CFITSIO_LIBRARY}")
