@@ -43,7 +43,8 @@ public:
 
     //! The last moment at or before `time` at which bin zero starts: dspsr's
     //! PhaseSeries::get_mid_time(phased = true), which rounds the middle of an integration down
-    //! to a multiple of the period.
+    //! to a multiple of the period. A `time` within a nanosecond, or 1e-11 turns, of the next
+    //! start is taken to lie on it, so that rounding cannot send it a period back.
     Mjd align_to_bin_zero(const Mjd& time) const;
 
     bool has_predictor() const noexcept { return predictor_ != nullptr; }

@@ -291,6 +291,16 @@ void test_fixed_period_model() {
     const double tenth_phi = tenth.phi(tenth_aligned);
     CHECK(near(tenth_phi - std::round(tenth_phi), 0.0, 1e-12));
 
+    // A time that all but lies on the next start of bin zero is stamped at it, not a period
+    // earlier: 5.0 s comes 2.8e-16 of a turn short of fifty periods of the double nearest to 0.1,
+    // and half a nanosecond before it is still within the nanosecond that is let pass. Two
+    // nanoseconds short of it is a time in the period before, as 4.900000278 s is from MJD 0.
+    CHECK(model.align_to_bin_zero(epoch.add_seconds(5.0)) == epoch.add_seconds(5.0));
+    CHECK(model.align_to_bin_zero(epoch.add_seconds(5.0 - 5.0e-10)) == epoch.add_seconds(5.0));
+    const Mjd short_of_it = model.align_to_bin_zero(epoch.add_seconds(5.0 - 2.0e-9));
+    CHECK(short_of_it < epoch.add_seconds(5.0));
+    CHECK(near(short_of_it.seconds_since(epoch), 4.9, 1e-12));
+
     CHECK(!PhaseModel().valid());
 }
 
@@ -339,6 +349,13 @@ void test_predictor_model() {
         const double aligned_phi = model.phi(aligned);
         CHECK(near(aligned_phi - std::round(aligned_phi), 0.0, 1e-9));
     }
+    // Also before its phase has come round to the reference phase again: 0.05 turns into a turn,
+    // with bin zero starting at 0.1 turns, belongs to the period that began the turn before.
+    const Phase here = polyco->phase(reference);
+    const Mjd early = polyco->iphase(Phase(here.turns, 0.05));
+    const Mjd before = model.align_to_bin_zero(early);
+    CHECK(before <= early);
+    CHECK(near(early.seconds_since(before), 0.95 / kFrequencyHz, 1e-9));
     // Outside the spans the model refuses, like the predictor it wraps.
     ErrorCode code = ErrorCode::InvalidArgument;
     CHECK(!thrown([&] { static_cast<void>(model.phi(Mjd(59000, 0, 0.0))); }, &code).empty());

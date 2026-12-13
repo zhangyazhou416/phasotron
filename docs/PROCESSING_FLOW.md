@@ -90,9 +90,9 @@ phase_per_sample = (1/rate) / pfold
 - 块内固定 `pfold` 与 `phase_per_sample`，块首重算；
 - `hits[ichan][ibin]` 记录实际累加的样本数，权重 0 的样本不计；
 - 输出前按 `hits` 归一化，空 bin 用命中 bin 的均值填充；
-- 主头起始 MJD 对齐相位零点，子积分 epoch 取积分中点。
+- 主头起始 MJD 对齐相位零点（dspsr 只在用预测器折叠时做），子积分 epoch 取积分中点退到 bin 零点起点。
 
-两处有意做得更准，`fold` 的实现（`include/phasotron/ops/fold.hpp`）以此为准：
+三处有意做得更准，`fold` 的实现（`include/phasotron/ops/fold.hpp`）以此为准：
 
 - 相位不把两个时刻之差压成一个 double，而是整秒与秒的小数部分各自对周期取模。dspsr 以 MJD 0 为参考时刻
   （`-c` 不带 `-cepoch`）时，一个 double 的秒数只能分辨约 1 µs，对毫秒脉冲星在 1024 个 bin 下相当于三分之一个 bin；
@@ -100,6 +100,9 @@ phase_per_sample = (1/rate) / pfold
 - 样本中点恰好落在两个 bin 的边界上时（相差不到 1 ns 或 1e-11 周），归入相位增大方向的那一个 bin，末尾的边界归 bin 0，
   与窗口怎样划分无关。dspsr 多数情况也归上面，但取决于舍入：同一组数据带不带 `-cepoch`，边界样本的归属不同。
   黄金数据上两边由此产生的差别只有 `-cepoch` 时 600 个边界样本里的第一个。
+- 子积分的时间戳按折叠所用的参考相位取整。dspsr 常周期折叠时恒按 MJD 0 的相位取整，带 `-cepoch` 时与折叠本身的相位
+  不一致，时间戳差一个周期。中点离下一个 bin 零点起点不到 1 ns 或 1e-11 周时记在该起点上：周期整除子积分的长度时中点
+  正落在起点上，该记在原地还是提前一个周期不应由舍入决定。
 
 这些属于 `fold` 节点的内部实现（[DETAILED_DESIGN.md §7](DETAILED_DESIGN.md)），不因流程模型而改变。
 

@@ -935,15 +935,15 @@ class PhasePredictor {
   virtual std::string format() const = 0;                          // "polyco"
 };
 
-//! fold 使用的相位模型：恒定周期，或预测器。三个函数与 dspsr 的 `Fold::get_phi`、
-//! `Fold::get_pfold`、`PhaseSeries::get_mid_time(phased)` 一一对应、算术相同。
+//! fold 使用的相位模型：恒定周期，或预测器。三个函数对应 dspsr 的 `Fold::get_phi`、
+//! `Fold::get_pfold`、`PhaseSeries::get_mid_time(phased)`；差别见 §7.1。
 class PhaseModel {
  public:
   static PhaseModel fixed_period(double seconds, Mjd epoch = Mjd(), double reference_phase = 0.0);
   static PhaseModel from_predictor(std::shared_ptr<const PhasePredictor>, double reference_phase = 0.0);
   double phi(const Mjd&) const;             // 相对 bin 0 起点的相位（圈），不折回 [0,1)
   double period(const Mjd&) const;          // 秒
-  Mjd   align_to_bin_zero(const Mjd&) const;
+  Mjd   align_to_bin_zero(const Mjd&) const;  // `time` 所在的 bin 零点起点；离下一个起点不到 1 ns 时是下一个
 };
 
 } // namespace phasotron
@@ -1088,6 +1088,9 @@ Fold::apply(input):
 - 样本中点恰好落在两个 bin 的边界上时（相差不到 1 ns 或 1e-11 周），归入相位增大方向的 bin，一圈的末尾归 bin 0。
   留给舍入去决定的话，同一样本会随窗口划分落进不同的 bin；dspsr 的归属随舍入而定。
 - 累加用 float32、按流的先后顺序逐个相加；子积分完成后作为 `Folded` 信号交给下游的 `SinkNode`，没有汇时留在 `results()`。
+- 子积分的 `epoch` 是其中有效样本所跨时间的中点退到 bin 零点起点（`PhaseModel::align_to_bin_zero`）。dspsr 取整段跨度的中点，
+  边缘上样本无效时两者不同：档案只记有效部分的长度，取其中点，读者才能把首尾都对上。常周期折叠时 dspsr 按自 MJD 0 的秒数
+  取整并把参考相位加回去（符号反了），这里按折叠所用的参考相位。中点离下一个起点不到 1 ns 或 1e-11 周时记在下一个起点上。
 
 ### 7.2 nbin 选择
 
@@ -1147,9 +1150,10 @@ class SubintFold {
 ### 7.5 输出时间与相位对齐
 
 - `PhaseSeries::end_time = start_time + ndat_total/rate`；
-- `mid_time = start_time + integration_length/2`；
-- 若 `fractional_pulses=false` 且使用预测器，`get_mid_time(phased=true)` 将中点四舍五入到最近的 `reference_phase` 对应时刻（dspsr 的 `get_mid_time` 语义）；
-- 主头 `STT_*` 对齐到相位零点（见 §4.8）；
+- `mid_time = 0.5 * (start_time + end_time)`；
+- dspsr 的 `get_mid_time(phased=true)` 把中点**向下取整**到 bin 零点起点，不是四舍五入：用预测器时取 `phase.Floor() + reference_phase`
+  对应的时刻，常周期时按自 MJD 0 的秒数取模。实现取有效部分的中点，并按折叠所用的参考相位取整（见 §7.1）；
+- 主头 `STT_*` 是第一个子积分的起点，用预测器折叠时退到整周的时刻（dspsr 的 `Archiver::set(Pulsar::Archive*)`，见 §4.8）；
 - `TSUBINT` 用实际折叠时长，不用名义 division 长度（部分积分时尤其重要）。
 
 ### 7.6 CyclicFold（可选）
