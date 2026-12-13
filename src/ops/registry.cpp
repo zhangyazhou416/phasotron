@@ -13,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace phasotron {
 
@@ -64,15 +65,27 @@ void register_builtin_nodes(NodeRegistry& registry) {
         const std::uint64_t nfft = params.count("nfft") != 0 ? require_uint(params, "nfft", id) : 0;
         return std::unique_ptr<Node>(new Convolve({std::make_shared<const Dedispersion>(dm)}, nfft, id));
     });
-    // The filterbank of dspsr -F: each channel split into channels of one FFT bin each.
+    // The filterbank of dspsr -F: each channel split into channels of its own. With dm, the
+    // dedispersion is made inside the FFT of the filterbank, as dspsr's -F N:D makes it; nfft says
+    // how many bins go to a channel then.
     registry.add("filterbank", [](const Params& params, const std::string& id) {
         const std::uint64_t nchan = require_uint(params, "n", id);
         if (nchan > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
             throw Error(ErrorCode::InvalidArgument,
                         id + ": n=" + std::to_string(nchan) + " is more channels than there can be");
         }
-        return std::unique_ptr<Node>(
-            new Filterbank(static_cast<int>(nchan), option(params, "taper", "none"), id));
+        std::vector<std::shared_ptr<const Response>> responses;
+        if (params.count("dm") != 0) {
+            const double dm = require_double(params, "dm", id);
+            if (dm == 0.0) {
+                throw Error(ErrorCode::InvalidArgument,
+                            id + ": dm=0 would leave the signal as it is; leave the parameter out");
+            }
+            responses.push_back(std::make_shared<const Dedispersion>(dm));
+        }
+        return std::unique_ptr<Node>(new Filterbank(
+            static_cast<int>(nchan), std::move(responses), option(params, "taper", "none"),
+            params.count("nfft") != 0 ? require_uint(params, "nfft", id) : 0, id));
     });
     registry.add("fold", [](const Params& params, const std::string& id) {
         Fold::Schedule schedule;

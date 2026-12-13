@@ -23,6 +23,11 @@ struct Channel {
     int index = 0;            // Counted from the first channel of the signal.
     double centre_mhz = 0.0;
     double width_mhz = 0.0;   // Signed like the bandwidth of the observation: negative when the band runs the other way.
+    //! Whether the spectrum of the channel is centred on its frequency, as it is when the channel
+    //! is dual sideband (a whole band, or a channel of a filterbank with one FFT bin to a channel),
+    //! or runs from one edge of the channel to the other, as it is when the channel is cut out of
+    //! a longer transform.
+    bool centred = true;
 };
 
 //! What a convolution multiplies the spectrum of a signal by, channel by channel. Several of them
@@ -33,7 +38,9 @@ public:
 
     //! Multiply the factors of `channel` into the `nfft` values of `values`. The value at index k
     //! belongs to the frequency k * channel.width_mhz / nfft from the centre of the channel, counted
-    //! negative from k = nfft / 2 on: the order in which the FFT of a complex signal comes out.
+    //! negative from k = nfft / 2 on, when the channel is centred: the order in which the FFT of a
+    //! complex signal comes out. Otherwise it belongs to the frequency (k - nfft / 2) times as much
+    //! from the centre, which is from the one edge of the channel to the other.
     virtual void build(const Observation& input, const Channel& channel, std::uint64_t nfft,
                        std::complex<double>* values) const = 0;
 

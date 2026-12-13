@@ -71,6 +71,14 @@ public:
     //! the node writes exactly the valid region of `out` and leaves its history alone.
     virtual void process(const Signal& in, Signal& out) = 0;
 
+    //! How many outputs a window of `inputs` samples yields. By default they are the ones that
+    //! line up with the inputs: output j with input j * q / p, so that a window holds as many as
+    //! if the stream went on. A node whose outputs come in blocks, each made from inputs that
+    //! reach up to the end of its block, may round the number up to a whole block.
+    virtual std::uint64_t outputs_of(const Contract& contract, std::uint64_t inputs) const {
+        return inputs == 0 ? 0 : (inputs - 1) * contract.ratio.p / contract.ratio.q + 1;
+    }
+
     //! Called after a gap or seek: forget anything carried over from earlier windows.
     virtual void reset() {}
 

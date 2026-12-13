@@ -16,9 +16,10 @@ namespace phasotron {
 //! `step = nfft - before - after` samples apart, and each segment yields the `step` outputs that
 //! cover the middle of it, the first `before` and the last `after` being polluted by the
 //! wrap-around of the segment. The segment of a block of outputs starts one step before the block,
-//! or more when more of the impulse response follows its reference time than a step holds. So an
-//! output is the convolution at an earlier time, and nothing ahead of it is needed; by how much
-//! the signal is delayed is what contract() says. The value of an output depends only on where its
+//! or as many more as it takes for the impulse response to fit in as many steps: it then ends no
+//! later than the block does in the input. So an output is the convolution at an earlier time,
+//! and nothing ahead of it is needed; by how much the signal is delayed is what contract() says.
+//! The value of an output depends only on where its
 //! segment lies in the stream, which is why every window has to start on a multiple of `step`:
 //! then the result is the same whatever the job span is, and the segments are the ones dspsr cuts.
 //!

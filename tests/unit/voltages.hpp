@@ -64,7 +64,8 @@ float noise(std::uint64_t sample, int chan, int pol, int part) {
     state ^= static_cast<std::uint64_t>(part + 1) * 0x27D4EB2F165667C5ULL;
     state *= 0xD6E8FEB86659FD93ULL;
     state ^= state >> 32;
-    return static_cast<float>(static_cast<double>(state >> 40) / 1099511627776.0 * 2.0 - 1.0);
+    // The top 24 bits: a float holds them exactly.
+    return static_cast<float>(static_cast<double>(state >> 40) / 16777216.0 * 2.0 - 1.0);
 }
 
 //! Complex voltages of `nchan` channels and `npol` polarizations at 1 MHz: noise, so that every

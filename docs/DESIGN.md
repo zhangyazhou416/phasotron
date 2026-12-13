@@ -697,7 +697,7 @@ Source ─►   job 0 ─► 快流节点（按拓扑序依次执行）─► �
 | `-D dm` | `dedisperse(dm)` | 独立的 `convolve`，算法 A/B 二选一 |
 | `-D dm -F N` | `filterbank \| dedisperse(dm)` | After（默认）：通道化后逐通道短核卷积 |
 | `-D dm -F N:B` | `dedisperse(dm) \| filterbank` | Before：全带宽长核卷积 |
-| `-D dm -F N:D` | 同上，规划器融合为 `filterbank(response=…)` | During：共用滤波器组的前向 FFT，省一对 FFT |
+| `-D dm -F N:D` | `filterbank(n, dm)` | During：响应乘在滤波器组的 FFT 里，每通道若干个 bin |
 
 - 默认：`fft` + `taylor`；`-F N:D` 即「把响应交给滤波器组」（记作 `pfb`）。
 - `--dedisp-method fft|fir` 只作用于独立的 `convolve`；`--dedisp-method pfb` 必须同时有 `-F N:D`，
@@ -1033,7 +1033,7 @@ jue 与 Phasotron 同为作者项目：建议把 jue 的 **共享内存 `layout_
 - Detection/FourthMoment/Scrunch/Rescale/SK；
 - `fold` 节点（Fold/TimeDivide/Subint 语义）+ 作业池 + `--threads`；
 - 两个前端：dspsr 选项 → `Flow` 模板、`--flow` 解析器、`--print-plan`；
-- 节点注册表 + `fft`/`fir`、`exact`/`taylor`（CPU）+ `convolve × filterbank` 融合；
+- 节点注册表 + `fft`/`fir`、`exact`/`taylor`（CPU）+ 相连卷积的融合（`convolve(R1) | convolve(R2)`）；
 - 验收：真实数据折叠；与旧 dspsr 逐 bin 对比；算法互相验证。
 
 ### Phase 3：CUDA 与流式（3–5 周）

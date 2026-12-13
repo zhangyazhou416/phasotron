@@ -266,6 +266,7 @@ std::unique_ptr<Plan> fold_to(phasotron::Source& source, const Params& fold, con
     phasotron::register_builtin_nodes(nodes);
     Planner planner;
     phasotron::register_default_converters(planner);
+    phasotron::register_default_fusions(planner);
     Flow flow;
     for (const auto& node : before) {
         flow.add(node.first, node.second);
@@ -1013,6 +1014,91 @@ void test_dspsr_filterbank() {
     check_filterbank("_cut", nullptr, 65530);
 }
 
+void test_dspsr_filterbank_dedispersed() {
+    testkit::section("write: the same archive dspsr makes of the baseband fixture with the dedispersion inside the filterbank");
+    // dspsr -F 8:D -D 10 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A, and psrfold -F 8:D
+    // -D 10 with the rest the same: a filterbank with the dedispersion inside its FFT.
+    const std::string reference = kData + "dada/dspsr_filterbank_8_dm10.ar";
+    const std::string path = (kDirectory / "dspsr_filterbank_8_dm10.ar").string();
+    DadaFileSource source(kData + "dada/baseband_2pol.dada");
+    const std::unique_ptr<Plan> plan = fold_to(
+        source, Params{{"nbin", "64"}, {"period", "0.002048"}, {"epoch", "58000.125"}, {"subint", "1"}}, path,
+        Params{{"Lmin", "0.01"}}, {{"filterbank", Params{{"n", "8"}, {"dm", "10"}}}});
+    // The voltages are unpacked, split with the dedispersion, detected and folded.
+    CHECK(plan->stages().size() == 5);
+    CHECK(plan->stages()[0].kind == "unpack" && plan->stages()[1].kind == "filterbank");
+    CHECK(plan->stages()[2].kind == "detect" && plan->stages()[2].auto_inserted);
+    CHECK(plan->describe().find("filterbank(dm=10, n=8)") != std::string::npos);
+
+    Archive mine(path);
+    Archive theirs(reference);
+    CHECK(mine.go("SUBINT"));
+    CHECK(theirs.go("SUBINT"));
+    CHECK(mine.rows() == 1);
+    CHECK(theirs.rows() == 1);
+    CHECK(mine.text("POL_TYPE") == "AABBCRCI" && theirs.text("POL_TYPE") == "AABBCRCI");
+    CHECK(mine.integer("NPOL") == 4);
+    CHECK(mine.integer("NBIN") == 64);
+    CHECK(mine.integer("NCHAN") == 8);
+    CHECK(mine.real("CHAN_BW") == -0.125);
+    CHECK(mine.real("REFFREQ") == 1420.0 && theirs.real("REFFREQ") == 1420.0);
+    CHECK(mine.real("DM") == 10.0 && theirs.real("DM") == 10.0);
+    CHECK(mine.columns() == theirs.columns());
+
+    // Where the channels sit: eight bins to a channel, each in the middle of its band, half a
+    // channel further in than with one bin to a channel. The same to the bit.
+    const std::vector<double> frequencies(
+        {1420.4375, 1420.3125, 1420.1875, 1420.0625, 1419.9375, 1419.8125, 1419.6875, 1419.5625});
+    CHECK(mine.doubles("DAT_FREQ") == frequencies);
+    CHECK(theirs.doubles("DAT_FREQ") == frequencies);
+
+    // The 32 profiles in 16 bits: the same, give or take one step where the rounding of two FFT
+    // libraries puts a sum on the other side of an edge. Two transforms go into every sample
+    // here where one did before, so one sum in fifty may land there.
+    const std::vector<short> here = mine.shorts("DATA");
+    const std::vector<short> there = theirs.shorts("DATA");
+    CHECK(here.size() == 2048u && there.size() == 2048u);
+    std::size_t apart = 0;
+    int furthest = 0;
+    for (std::size_t k = 0; k < here.size() && k < there.size(); ++k) {
+        const int steps = std::abs(static_cast<int>(here[k]) - static_cast<int>(there[k]));
+        apart += steps != 0 ? 1 : 0;
+        furthest = std::max(furthest, steps);
+    }
+    if (apart > 51 || furthest > 1) {
+        std::printf("   filterbank with the dedispersion inside: %zu values differ, by up to %d steps\n", apart, furthest);
+    }
+    CHECK(furthest <= 1);
+    CHECK(apart <= 51);
+
+    // The scale and the offset undo those bits: each channel keeps the power of the input in its
+    // band in both programs, so they are the same up to that rounding.
+    const std::vector<float> scale = mine.floats("DAT_SCL");
+    const std::vector<float> offset = mine.floats("DAT_OFFS");
+    const std::vector<float> their_scale = theirs.floats("DAT_SCL");
+    const std::vector<float> their_offset = theirs.floats("DAT_OFFS");
+    CHECK(scale.size() == 32u && offset.size() == 32u && their_scale.size() == 32u && their_offset.size() == 32u);
+    for (std::size_t k = 0; k < scale.size() && k < their_scale.size(); ++k) {
+        CHECK(std::fabs(static_cast<double>(scale[k]) / their_scale[k] - 1.0) < 1e-5);
+        CHECK(std::fabs(static_cast<double>(offset[k]) - their_offset[k]) <= their_scale[k]);
+    }
+
+    // How long it took, and with what period: the same, and as long as the 8190 outputs that dspsr
+    // makes. Its stream begins at its first output, 8 us in, and weighs 1. Phasotron's begins
+    // with the file, where six outputs are cut from before the first sample and worth nothing; the
+    // sub-integration spans the 8191 outputs from the start of the stream on, 8190 of them worth
+    // something.
+    CHECK(differing(mine.doubles("TSUBINT"), theirs.doubles("TSUBINT")) == 0u);
+    CHECK(differing(mine.doubles("PERIOD"), theirs.doubles("PERIOD")) == 0u);
+    CHECK(mine.doubles("TSUBINT") == std::vector<double>({8190 * 8 / 1e6}));
+    const std::vector<float> weights = mine.floats("DAT_WTS");
+    CHECK(weights.size() == 8u);
+    for (const float weight : weights) {
+        CHECK(std::fabs(static_cast<double>(weight) - 8190 / 8191.0) < 1e-6);
+    }
+    CHECK(theirs.floats("DAT_WTS") == std::vector<float>(8, 1.0f));
+}
+
 } // namespace
 
 int main() {
@@ -1027,6 +1113,7 @@ int main() {
     test_dspsr_dada();
     test_dspsr_dedispersed();
     test_dspsr_filterbank();
+    test_dspsr_filterbank_dedispersed();
     std::filesystem::remove_all(kDirectory);
     return testkit::report("write");
 }

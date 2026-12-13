@@ -1,6 +1,7 @@
 #include "phasotron/ops/convolve.hpp"
 
 #include "internal/fft.hpp"
+#include "internal/fft_length.hpp"
 #include "internal/sample_copy.hpp"
 
 #include <algorithm>
@@ -11,57 +12,12 @@ namespace phasotron {
 
 namespace {
 
-//! The largest FFT that is asked for: its two scratch buffers take 16 bytes a sample.
-constexpr std::uint64_t kMaxNfft = 1u << 28;
-
-//! What an FFT of `nfft` samples costs per sample of a long stream when `discarded` samples of
-//! every transformed segment are thrown away: n log n over the n - discarded that are kept.
-double cost_per_sample(double nfft, double discarded) {
-    return nfft * std::log(nfft) / (nfft - discarded);
-}
-
-//! The power of two that costs the least, by the measure above. dspsr's rule (optimize_fft.c):
-//! start with the shortest one that leaves a sample of each segment, and double for as long as
-//! the cost does not go up.
-std::uint64_t optimal_nfft(std::uint64_t discarded) {
-    std::uint64_t nfft = 1;
-    while (nfft <= discarded) {
-        nfft *= 2;
-    }
-    double best = cost_per_sample(static_cast<double>(nfft), static_cast<double>(discarded));
-    for (std::uint64_t n = 2 * nfft; n <= kMaxNfft; n *= 2) {
-        const double cost = cost_per_sample(static_cast<double>(n), static_cast<double>(discarded));
-        if (cost > best) {
-            break;
-        }
-        nfft = n;
-        best = cost;
-    }
-    return nfft;
-}
-
-//! How many steps before its block of outputs the segment of the block starts. One is enough
-//! unless more of the impulse response follows its reference time than a step holds.
-std::uint64_t segments_back(std::uint64_t step, std::uint64_t after) {
-    std::uint64_t back = 1;
-    while (after > back * step) {
-        ++back;
-    }
-    return back;
-}
+using detail::optimal_length;
+using detail::segments_back;
 
 using detail::gather;
+using detail::multiply;
 using detail::scatter;
-
-//! Multiply the `nfft` complex values of `values` by those of `factors`, all interleaved floats.
-void multiply(float* values, const float* factors, std::uint64_t nfft) {
-    for (std::uint64_t k = 0; k < 2 * nfft; k += 2) {
-        const float re = values[k];
-        const float im = values[k + 1];
-        values[k] = re * factors[k] - im * factors[k + 1];
-        values[k + 1] = re * factors[k + 1] + im * factors[k];
-    }
-}
 
 } // namespace
 
@@ -103,11 +59,11 @@ Contract Convolve::contract(const SignalType& in, Observation& meta) const {
 
     nfft_ = nfft_requested_ != 0   ? nfft_requested_
             : fixed != 0           ? fixed
-                                   : optimal_nfft(impulse_.total());
-    if (nfft_ > kMaxNfft) {
+                                   : optimal_length(impulse_.total());
+    if (nfft_ > detail::kMaxFft) {
         throw Error(ErrorCode::InvalidArgument,
                     id_ + ": nfft=" + std::to_string(nfft_) + " is longer than the " +
-                        std::to_string(kMaxNfft) + " supported");
+                        std::to_string(detail::kMaxFft) + " supported");
     }
     if (fixed != 0 && fixed != nfft_) {
         throw Error(ErrorCode::InvalidArgument,
@@ -121,7 +77,7 @@ Contract Convolve::contract(const SignalType& in, Observation& meta) const {
                         std::to_string(impulse_.total()) + " samples the impulse response spreads over");
     }
     const std::uint64_t step = nfft_ - impulse_.total();
-    const std::uint64_t back = segments_back(step, impulse_.after);
+    const std::uint64_t back = segments_back(step, impulse_.total());
 
     // One factor per FFT bin per channel: the product of what each response makes of that
     // frequency.
@@ -160,7 +116,7 @@ void Convolve::process(const Signal& in, Signal& out) {
     const std::int64_t nfft = static_cast<std::int64_t>(nfft_);
     const std::uint64_t span = static_cast<std::uint64_t>(nfft) - impulse_.total();
     const std::int64_t step = static_cast<std::int64_t>(span);
-    const std::int64_t back = static_cast<std::int64_t>(segments_back(span, impulse_.after));
+    const std::int64_t back = static_cast<std::int64_t>(segments_back(span, impulse_.total()));
     const std::int64_t in_stride = static_cast<std::int64_t>(in.sample_stride());
     const std::int64_t out_stride = static_cast<std::int64_t>(out.sample_stride());
     const unsigned length = static_cast<unsigned>(nfft_);

@@ -246,7 +246,7 @@ class ReduceNode : public Node {            // 运行时保证按流序喂给它
 | 节点 | 类型变换 | lookback | ratio | alignment | 吸收的 dspsr 类 |
 |---|---|---|---|---|---|
 | `unpack` | Raw → Baseband/Detected | 0 | 1 | 帧长 | `Unpacker` 及其各位数子类 |
-| `filterbank(n, [taper])` | 基带 → 多通道基带，采样率降为 1/nfft | 0 | 1/nfft | nfft | `Filterbank`、`TFPFilterbank`、`Apodization` |
+| `filterbank(n, [taper], [nfft], [dm])` | 基带 → 多通道基带，采样率降为 1/nfft | 0（带响应时 back·step） | 1/nfft | 块的步长 | `Filterbank`、`TFPFilterbank`、`Apodization`；响应乘在它的 FFT 里时是 `Convolution` |
 | `invfb` | 多通道基带 → 基带 | 输入 FFT 重叠 | freq_res·osf | FFT 步长 | `InverseFilterbank`、`InverseFilterbankResponse` |
 | `convolve(response)` | 基带 → 基带，输出滞后 back·step − after 个样本 | back·step | 1 | step | `Convolution`、`FIRFilter`、`Response`/`ResponseProduct` |
 | `sample_delay` | 不变 | 最大通道延迟 | 1 | 1 | `SampleDelay`、`GeometricDelay`、`DelayStartTime` |
@@ -270,8 +270,14 @@ step 的倍数处开始，每段才总是落在流里固定的地方，结果才
 FFT 的第 b 个 bin 是高于输入通道中心 b/nfft 个循环每样本的频率（从 nfft/2 起为负），所以输出通道 s 取第 (s + nfft/2) mod nfft
 个 bin（nfft 为奇数时 nfft/2 向上取整），通道按频率沿频带排列，第 0 个在频带起始的边缘上，频率表因此逐通道给出。dspsr 的档案
 也是这个次序，它自己的流是 FFT 的次序，写档案时才交换。每个样本是它那一块的 FFT 除以 √nfft，保持功率，时间戳取块的开头。
-`taper` 是每块在做 FFT 之前乘的窗（`hanning`、`welch`、`bartlett`，`top_hat` 与默认的 `none` 是不加窗）。每通道多于一个 bin 的
-频率分辨率（`-F N:R`）和把响应乘在块的 FFT 上（`-F N:D`，§5.5）待实现。
+`taper` 是每块在做 FFT 之前乘的窗（`hanning`、`welch`、`bartlett`，`top_hat` 与默认的 `none` 是不加窗）。
+带响应时（`dm`，dspsr 的 `-F N:D`）每通道 `nfft` 个 bin，块长 S·nfft 个样本（S 是每个输入通道分成的通道数），响应在每个通道
+自己的频带里、按频率的次序求值（`Channel::centred = false`）。冲激响应前后共 nfilt 个样本，每块留 nfft − nfilt 个输出，输出块相隔
+S·(nfft − nfilt) 个输入样本，段的起点回退 ⌈nfilt/(nfft − nfilt)⌉ 步：段不晚于它对应的输入结束，没有输出需要自己之后的样本，
+作业跨度再小结果也一样。两个变换都按 1/√长度缩放，功率不变。不给出 `nfft` 时取 dspsr `OptimalFFT::get_nfft`（`simultaneous`）的
+规则：一次 S·nfft 点正变换加 S 次 nfft 点逆变换的代价，严格更小才加倍。节点用 `Node::outputs_of` 说一个窗口给整块输出，流末尾
+完整的最后一块不缺输出。不带响应的 `nfft`（`-F N:R`）节点能算，`psrfold` 还不给：这台 dspsr 在这种配置下写进档案的通道频率
+与数据的位置不符，没有可对标的参考。
 
 dspsr 没有独立的重采样类：降采样是 `Convolution`/`Filterbank` 上的 `downsampling` 开关，只在输入过采样时生效
 （[Convolution.h:171](../../source/dspsr/Signal/General/dsp/Convolution.h#L171)）。这正是契约里要有 `ratio` 的原因——
@@ -352,7 +358,7 @@ dedisperse(dm=12.45) | fold(bins=2048, subint=30s, ephemeris=J0437.par)
 filterbank(n=1024) | dedisperse(dm=12.45) | fold(bins=2048)
 
 # 3) 在通道化的同一次 FFT 里消色散         （= dspsr -D 12.45 -F 1024:D）
-dedisperse(dm=12.45) | filterbank(n=1024) | fold(bins=2048)
+filterbank(n=1024, dm=12.45) | fold(bins=2048)
 
 # 4) SK 同时参考未消色散的一路             （= dspsr -D 12.45 -skz）
 dedisperse(dm=12.45)@dd | sk(zero_dm=@dd.zero_dm) | fold(bins=2048)
@@ -379,7 +385,7 @@ source → unpack → [invfb] → [conv Before] → [filterbank] → [conv After
 | dspsr 选项 | 放入的节点 / 参数 | 备注 |
 |---|---|---|
 | `-D dm`、`-do_dedisp` | `conv(dedispersion(dm))` | DM=0 不放 |
-| `-F N` / `-F N:B` / `-F N:D` | `filterbank(n=N)` + 卷积的位置 | `D` = `Before` + 打开融合 |
+| `-F N` / `-F N:B` / `-F N:D` | `filterbank(n=N)`；`B` 在它前面放 `dedisperse`，`D` 写成 `filterbank(n=N, dm)` | 三者是三种运算（§5.5） |
 | `-IF N[:D]`、`-dr` | `invfb(...)` | |
 | `-K` | `sample_delay(dm)` | 非相干的通道间延迟 |
 | `-t-taper`、`-f-taper` | `filterbank(taper=…)` / `conv(taper=…)` | 不是独立节点 |
@@ -414,23 +420,28 @@ fold#auto1: missing parameter nbin`。解包和检测没有要人给的参数，
 
 ### 5.5 化简：`When` 的消失
 
-两条等价规则，由规划器默认执行（`--no-fuse` 关闭）：
+融合在 `Flow` 上做，在补节点和算几何之前（`Planner::fused`，`Planner::Options::fuse` 关闭）。一条规则按「下游节点的种类、喂它的
+节点的种类」登记，改写下游节点的参数，让它把上游的活一起干了、坐在上游原来的位置上；喂它的不必是紧挨着的前一个节点。只在上游
+节点**只有这一个读者**时适用（还有别的节点要读它的输出），规则也可以拒绝。融合必须保持流程算的是同一件事：它是用更少的节点
+做同一件事的办法，不是换一种运算。已登记的一条（`register_default_fusions`）：
 
 ```text
-convolve(R1) | convolve(R2)      ≡  convolve(R1 * R2)
-convolve(R)  | filterbank(…)     ≡  filterbank(…, response=R)      % 共用一次前向 FFT
+dedisperse(dm1) | dedisperse(dm2)   ≡  dedisperse(dm1 + dm2)     % 相位对色散量是线性的；nfft 须一致，或只给一个
 ```
 
-于是：
+通式 `convolve(R1) | convolve(R2) ≡ convolve(R1 * R2)` 的写法随 `--flow` 解析器来。**消色散与滤波器组相邻时不融合**：dspsr 的
+三个位置是三种运算，不是同一件事的三种做法。在 `tests/data/dada/baseband_2pol.dada`（DM 10、8 个通道）上量过：在前面时核以
+整个频带的中心为参考，各通道对齐；在单 bin 滤波器组之后时，它作用在矩形原型函数漏进来的邻通道成分上，与在滤波器组里面的
+电压最大相差 6.2（最大值 10.4）；在里面时每个通道有自己的若干个 bin。所以三者各写各的：
 
 | dspsr | 写法 | 结果 |
 |---|---|---|
 | `-F N`（After） | `filterbank \| dedisperse` | 逐通道短核卷积，便宜（默认） |
-| `-F N:B`（Before） | `dedisperse \| filterbank` | 全带宽长核卷积 |
-| `-F N:D`（During） | `dedisperse \| filterbank` + 融合 | 同 Before，省一对 FFT |
+| `-F N:B`（Before） | `dedisperse \| filterbank` | 全带宽长核卷积，以频带中心为参考 |
+| `-F N:D`（During） | `filterbank(n, dm)` | 响应乘在滤波器组的 FFT 里，每通道 `nfft` 个 bin，以各通道的中心为参考 |
 
-`--dedisp-method fft|fir|pfb` 相应变成：`fft`/`fir` 是独立 `convolve` 的两种算法，`pfb` 是「把响应交给
-滤波器组」——即上面的融合。不再需要 `during_transform` 一类开关。
+`psrfold` 就按这张表写。`--print-plan` 的 flow 一行是化简之后的流程。`--dedisp-method fft|fir|pfb` 相应变成：`fft`/`fir` 是
+独立 `convolve` 的两种算法，`pfb` 是 `filterbank(n, dm)`。不再需要 `during_transform` 一类开关。
 
 ---
 
@@ -472,8 +483,9 @@ error[flow]: fold#2 需要 Detected 输入，但上游 sk#1 的输出是 Baseban
 - `J` 太小则重叠区重复计算占比高，太大则负载不均、流式延迟高。自动选取的规则（已实现）：
   不低于 `min_window`，且 `J ≥ 20 × 最长回看`（重复计算不超过 5%），再以 65536 个源样本为下限；
   `--job-seconds` 显式指定时只做上面的取整。「作业数 ≥ 4×worker 数」一条要等作业池落地，届时按 worker 数收紧；
-- 最后一个作业可以短于 `J`。输出 `j` 最多依赖到输入 `j·q/p`，所以短作业的输出数按这条规则递推，
-  链上每个节点得到多少由规划好的比率唯一确定，与作业怎么切无关；
+- 最后一个作业可以短于 `J`。输出 `j` 对齐输入 `j·q/p`，所以短作业的输出数按这条规则递推，
+  链上每个节点得到多少由规划好的比率唯一确定，与作业怎么切无关；输出成块的节点（`Node::outputs_of`）可以把它向上取到整块，
+  只有最后一个作业会因此多出输出；
 - 源需要向前多读的最大量 = 各路径 `L_i / r_i` 的最大值，规划器算好后交给读取器。
 
 FFT 内部的分块重叠与跨作业的历史是**同一个机制**：节点只声明 `lookback`，运行时统一给窗口。
@@ -526,6 +538,21 @@ plan:  job = 65568 src samples, lookback = 48 src samples
 
 滤波器组之后每通道只剩 125 kHz 的带宽，消色散的冲激响应短了 8 倍：nfft = 256 变成 8，每段留 6 个输出，`dedisperse` 的 lookback
 是它自己输入（125 kHz）上的 6 个样本，折算到源样本是 48，作业跨度取整到 48 的倍数。这一级的 `delay us` 是累计的 40 µs。
+把消色散放进滤波器组的 FFT 里（`psrfold --print-plan -F 8:D -D 10 …`）就是一个节点：
+
+```text
+flow:  filterbank(dm=10, n=8) | fold(nbin=64, period=0.002048, subint=60) | write(...)
+plan:  job = 65568 src samples, lookback = 48 src samples
+ #  node             in -> out                                       lookback ratio  delay us  window   span      weights
+0  unpack#auto1 [auto]Raw[8bit,1,2,2] -> Baseband/FPT[1,2,2]          0        1      0         0        65568     passthrough
+1  filterbank#1     Baseband/FPT[1,2,2] -> Baseband/FPT[8,2,2]      48       1/8    40        65616    8196      recompute
+2  detect#auto2 [auto]Baseband/FPT[8,2,2] -> Detected/FPT[8,4,1]      0        1      40        8196     8196      recompute
+3  fold#1           Detected/FPT[8,4,1] -> Folded/FPT[8,4,1]        reduce
+4  write#1          Folded/FPT[8,4,1] -> Folded/FPT[8,4,1]        sink
+```
+
+每通道 8 个 bin，块长 64，冲激响应前后各 1 个样本：每块留 6 个输出，相隔 48 个输入样本，回看 48；输出滞后 1·6 − 1 = 5 个输出样本，
+即 40 µs，与上面分两步时相同（两者都消色散到各通道的中心），但两者不是同一个运算（§5.5）。`span` 的 8196 是 65568/8 向上取到 6 的倍数。
 后端绑定（`space`、`impl` 两列）、worker 数和耗时随对应功能加入。
 
 这份输出同时是：用户的确认界面、bug 报告的附件、以及写进 `HISTORY` 的溯源记录。
@@ -655,7 +682,7 @@ class Source {
 |---|---|---|
 | `LoadToFold1.C`（1171 行）与 `DedispersionPipe.C`（548 行）里的手工接线 | 流程是指针，不是数据 | `Flow` 是可打印、可序列化的数据 |
 | 非法组合跑到那个算子才报错 | 没有规划期类型检查 | 端口类型 + 符号传播，启动即报错并给出路径 |
-| `When::{B,D,A}`、`during_transform` 等开关 | 用参数表达顺序 | 位置即语义；`During` 是规划器融合 |
+| `When::{B,D,A}`、`during_transform` 等开关 | 用参数表达顺序 | 位置即语义；`During` 是带响应的 `filterbank` |
 | 每个算子各挂 `BufferingPolicy`，`// kludge` | 重叠逻辑分散 | 节点声明 `lookback`，运行时统一给窗口 |
 | 时间延迟只在 `seek_epoch` 里求和 | 契约不完整 | `delay` 进契约，规划器统一合成时间轴 |
 | `InputBufferingShare`/`UnloaderShare`/克隆 Source/`OperationThread` | 并行与数据流耦合 | 窗口纯函数 + 有序归约，`--threads` 不改变结果 |
@@ -674,7 +701,7 @@ class Source {
 | 取舍 | 说明 | 对策 |
 |---|---|---|
 | 无状态窗口有重复计算 | 每个作业要多算一段 `lookback`，占比约 `L/J` | `J` 默认控制在 5% 以内；流式模式下这段来自上一个块，不额外读 |
-| 逐节点整块处理 | 每个节点完整访存一遍，不如手工融合的内核快 | dspsr 也是逐算子处理；融合规则可按需增加，首个就是 `convolve × filterbank` |
+| 逐节点整块处理 | 每个节点完整访存一遍，不如手工融合的内核快 | dspsr 也是逐算子处理；融合规则可按需增加，但必须是同一件事的另一种做法（§5.5） |
 | 自动补全可能掩盖笔误 | 用户漏写 `detect` 不会报错 | `--print-plan` 全量展示并写入 `HISTORY`；`--strict-flow` 关闭 |
 | 与 dspsr 不是逐位一致 | 作业边界与 dspsr 的块边界不同，浮点累加顺序不同 | 验收用逐 bin 相对误差（[DESIGN.md §11](DESIGN.md)） |
 | 流起点的边缘样本 | 第一个作业没有历史数据，被补零污染的边缘样本权重置 0、不参与折叠；dspsr 此处依赖各算子自身的补零行为 | 用黄金数据量化两者差异并记录，不预设数值 |
@@ -714,10 +741,18 @@ class Source {
    1e-7（相对最大值），换四种作业跨度逐位相同。dspsr 的流按 FFT 的 bin 排通道，写档案时换成按频率的次序，Phasotron 直接按频率出：
    档案的 `DAT_FREQ`（1420.5 起每通道 −0.125 MHz）与它的逐位相同。折叠出的档案 `DATA` 在 2048 个 16-bit 值里有 5 个相差一步
    （Hanning 窗时 2 个），`TSUBINT`、`DAT_WTS` 相同；把文件截成 65530 个样本（8191 块零 6 个样本）时也一样，只是 dspsr 的流只有
-   整块、`DAT_WTS` 是 1，Phasotron 的末块无效、`DAT_WTS` 是 8191/8192。`-F` 与 `-D` 同用时（滤波器组之后逐通道卷积）折叠出的档案
-   还没有对标：dspsr 把 `-D` 的色散量交给折叠，按通道补上通道间的色散相位，这部分待实现；另外这台机器上的 dspsr 在多通道、
-   以 DC 为中心的输入上把消色散核转了半个通道（`Response::swap_as_needed` 先为 `dc_centred` 转 −nfft/2、再为双带输入交换两半，
-   两者互相抵消），Phasotron 的核按数据的次序（见 DETAILED_DESIGN §5.4）。融合规则待做。
+   整块、`DAT_WTS` 是 1，Phasotron 的末块无效、`DAT_WTS` 是 8191/8192。`-F` 与 `-D` 同用（滤波器组之后逐通道卷积）时的电压和档案
+   不与它对标：这台机器上的 dspsr 在多通道、以 DC 为中心的输入上把消色散核转了半个通道（`Response::swap_as_needed` 先为
+   `dc_centred` 转 −nfft/2、再为双带输入交换两半，两者互相抵消），它的 dump 与按频带次序的核的模型相差 6e-5、与数据的次序相差
+   0.2–0.3；Phasotron 的核按数据的次序（见 DETAILED_DESIGN §5.4）。
+   **消色散在滤波器组里**（`psrfold -F N:D`，`filterbank(n, dm)`）已完成。dspsr 的三个位置是三种运算，所以规划器不把消色散与
+   滤波器组合并；它的融合规则（§5.5）目前只有一条：两个 `dedisperse` 相连并成一个（色散量相加）。`dspsr -F 8:D -D 10` 每通道取
+   8 个 bin：块长 64、每块留 6 个输出、
+   相隔 48 个样本。Phasotron 的输出与它 `-dump Detection` 留下的电压（254 个抽样点，首尾各 64 个）相差不超过 1.4e-7（相对最大值），
+   换五种作业跨度逐位相同。它的规则为「同时做」选的 FFT 长度，在跑过的 8 种配置上（1–64 个通道、DM 10–400）给出的输出样本数
+   都与 Phasotron 的相同，其中 64 通道、DM 400 时 8 与 16 的代价相等、取短的。折叠出的档案 `DATA` 在 2048 个 16-bit 值里有 22 个
+   相差一步（两级 FFT 的舍入），`DAT_SCL` 相差不超过 6e-7，`TSUBINT`、`DAT_FREQ` 相同；dspsr 的流从第一个输出起就有效、`DAT_WTS`
+   是 1，Phasotron 的开头另有 6 个输出取自流开始之前、无效，`DAT_WTS` 是 8190/8191。
 4. **两个前端**：兼容模板（§5.3）与 `--flow` 解析器；两者生成的 `Flow` 必须逐节点相同。
 5. **并行与流式**：作业池（`--threads`）、`RingSource`、CUDA 后端。每加一种执行方式，
    第 2、3 步的对比测试原样重跑。
@@ -730,24 +765,24 @@ class Source {
 | `Observation`、`SignalState` | `include/phasotron/core/observation.hpp` | 已完成；`deripple`、PFB 参数待加 |
 | `Phase`、`PhasePredictor`、`Polyco`、`PhaseModel`（`include/phasotron/predict/`，库 `phasotron_predict`；相位对远处的参考时刻不丢精度） | `include/phasotron/predict/*.hpp` | 已完成；T2PREDICT、`-E` 星历调用外部工具待实现 |
 | `SignalType`、`Signal`（含 `epoch`/`observation`/`RawPacking`）、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
-| `Node`、`ReduceNode`（每完成一个结果就交给下游的汇）、`SinkNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
+| `Node`（含 `outputs_of`：一个窗口给多少输出）、`ReduceNode`（每完成一个结果就交给下游的汇）、`SinkNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
 | `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成 |
 | PSRFITS search 读取（`PsrfitsSearchSource`，库 `phasotron_io`，CFITSIO 私有依赖） | `include/phasotron/io/{fits,psrfits_search}.hpp` | 已完成；SIGPROC 文件、`RingSource`、`DAT_WTS` 通道权重待实现 |
 | DADA 文件读取（`DadaFileSource`、`open_file_source`，库 `phasotron_io`；头按 dspsr `ASCIIObservation` 读，`RawPacking.levels` 同 `BitTable`；解包结果与 dspsr 通用解包器逐位相同） | `include/phasotron/io/{dada_file,file_source}.hpp`、`src/internal/ascii_header.hpp` | 已完成；2-bit（`TwoBitCorrection`）、1/16-bit、`STATE=Coherence` 待实现 |
 | `Flow`（图 + 规范字符串） | `include/phasotron/pipeline/flow.hpp` | 已完成；`--flow` 解析器待实现 |
-| `Planner`（类型检查、自动补全、窗口几何、`describe`；Raw 头节点原位读取；归约节点必须接到汇上） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入待实现 |
-| `Runtime`（归约节点的结果按完成顺序送给汇；回看的节点和自己给出权重的节点给不带权重的流带上权重） | `include/phasotron/pipeline/runtime.hpp` | 单线程已实现；作业池、多设备、`reset()` 调用点待实现 |
+| `Planner`（类型检查、融合规则 `add_fusion`（默认登记 `dedisperse \| dedisperse`）、自动补全、窗口几何、`describe`；Raw 头节点原位读取；归约节点必须接到汇上） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入待实现 |
+| `Runtime`（归约节点的结果按完成顺序送给汇；回看的节点和自己给出权重的节点给不带权重的流带上权重；输出数问节点 `outputs_of`） | `include/phasotron/pipeline/runtime.hpp` | 单线程已实现；作业池、多设备、`reset()` 调用点待实现 |
 | `unpack`（1/2/4/8/16-bit，`RawOrder`，`scloffs`，2-bit 非线性表；与 dspsr `FITSUnpacker` 逐值一致） | `include/phasotron/ops/unpack.hpp` | 已完成 |
 | `detect`（intensity/ppqq/pp/qq/power/coherence/stokes；与 dspsr `Detection` 逐位一致） | `include/phasotron/ops/detect.hpp` | 已完成 |
-| 节点注册表与默认转换（`register_builtin_nodes`、`register_default_converters`） | `include/phasotron/ops/registry.hpp`、`include/phasotron/pipeline/defaults.hpp` | 已完成 |
+| 节点注册表、默认转换与默认融合规则（`register_builtin_nodes`、`register_default_converters`、`register_default_fusions`） | `include/phasotron/ops/registry.hpp`、`include/phasotron/pipeline/defaults.hpp` | 已完成 |
 | `fold`（常周期或 polyco；子积分按秒或按周数划分；`Profiles`、`FoldMeta`；与 dspsr `Fold` + `TimeDivide` 一致） | `include/phasotron/ops/fold.hpp` | 已完成；`-y`（未完成的子积分也写出）待实现 |
 | PSRFITS FOLD 写出（`PsrfitsArchiveWriter`，库 `phasotron_io`；主头、`HISTORY`、`SUBINT`，16-bit 或 float32，逐值同 dspsr） | `include/phasotron/io/psrfits_archive.hpp` | 已完成；`LST_SUB` 等可选列、`PSRPARAM`/`POLYCO` 扩展、输出命名约定待实现 |
 | `write`（`WriteArchive : SinkNode`；`file`、`command`、`float32`、`overwrite`、`Lmin`） | `include/phasotron/ops/write.hpp` | 已完成 |
 | `psrfold`（最薄的前端：命令行变成 `filterbank | dedisperse | fold | write` 的 `Flow`） | `apps/psrfold.cpp` | 已实现 `-b -c -D -E -cepoch -L -Lepoch -Lmin -o -O --float32 --print-plan -v -F -t-taper`，读 PSRFITS search 与 DADA 文件，
-`-cepoch`、`-Lepoch` 接受 MJD 或 `start`；`-D` 只对电压相干消色散，检测后的数据上报错并说明 `-K` 未实现；`-F N` 在检测前分通道，`-F N:B` 把消色散放在前面，`-F N:D` 与频率分辨率报「未实现」；其余选项随卷积族和 `--flow` 解析器来 |
+`-cepoch`、`-Lepoch` 接受 MJD 或 `start`；`-D` 只对电压相干消色散，检测后的数据上报错并说明 `-K` 未实现；`-F N` 在检测前分通道，消色散默认放在它之后（`-F N:B` 放在之前，`-F N:D` 写成 `filterbank(n, dm)`），频率分辨率报「未实现」；其余选项随 `--flow` 解析器来 |
 | FFT（`phasotron::fft`：内置 PocketFFT，或 `PHASOTRON_WITH_FFTW3=ON` 时 FFTW3f；正变换求和、逆变换乘 1/n） | `src/internal/fft.hpp`、`src/ops/fft.cpp`、`third_party/pocketfft/` | 已完成 |
 | `convolve`（`Convolve`：频域重叠保留法，段与 dspsr 对齐；`alignment` = step，`lookback` = back·step，输出滞后 back·step − after，权重 `Recompute`）、`Response`/`Dedispersion`（`Channel`、`Impulse`；相位同 dspsr `build_compute`，nfft 同 `optimize_fft.c`） | `include/phasotron/ops/{convolve,response}.hpp`、`src/ops/{convolve,response}.cpp` | 已完成，只收复数电压（Nyquist 输入、`derotation`、`rfi_filter`、响应的 `*` 乘积随 `--flow` 解析器来） |
-| `filterbank`（`Filterbank`：每 nfft 个样本一块做 FFT，一个 bin 一个通道，通道按频率排列；`alignment` = nfft，`ratio` = 1/nfft，权重 `Recompute`；taper 同 dspsr `Apodization`） | `include/phasotron/ops/filterbank.hpp`、`src/ops/filterbank.cpp` | 已完成，只收复数电压，一个 bin 一个通道（Nyquist 输入、频率分辨率、响应乘在块的 FFT 上待实现） |
+| `filterbank`（`Filterbank`：一块样本做 FFT，通道按频率排列；不带响应时一个 bin 一个通道，`alignment` = 块长，`ratio` = 1/nfft；带响应时每通道 nfft 个 bin，响应乘在块的 FFT 里，`alignment` = 步长，`lookback` = back·步长；权重都是 `Recompute`；taper 同 dspsr `Apodization`；`nfft` 的规则在 `src/internal/fft_length.hpp`，与卷积共用） | `include/phasotron/ops/filterbank.hpp`、`src/ops/filterbank.cpp` | 已完成，只收复数电压（Nyquist 输入待实现；不带响应的 `nfft` 节点能算，`psrfold` 还不给） |
 | 附加端口（`zero_dm`）、汇合 | — | 待实现（当前每个节点一个主输入） |
 
 测试：`tests/unit/test_flow.cpp`（`ctest -R flow_model`）、`tests/unit/test_nodes.cpp`（`ctest -R nodes`；
@@ -757,12 +792,18 @@ polyco、权重、汇、PSRFITS 文件）、`tests/unit/test_write.cpp`（`ctest
 核对档案头、时间戳、权重、16-bit 与 float32 的数据，再与 dspsr 对两个 8-bit 文件和 DADA 基带文件写出的档案
 `tests/data/psrfits/dspsr_8bit_*.ar`、`tests/data/dada/dspsr_baseband_2pol.ar` 逐值对比，对基带文件的两个截段以 DM 10 与 DM 40
 相干消色散后与 `tests/data/dada/dspsr_dedispersed_dm*.ar` 对比，分成 8 个通道后（整份文件、加 Hanning 窗、截去末块的 6 个样本）
-与 `tests/data/dada/dspsr_filterbank_8*.ar` 对比），
+与 `tests/data/dada/dspsr_filterbank_8*.ar` 对比，消色散放进滤波器组后与 `dspsr_filterbank_8_dm10.ar` 对比），
 `tests/unit/test_convolve.cpp`（`ctest -R convolve`；冲激响应事先写出的响应对照逐项求和：FPT/TFP 两种布局、3 通道 2 极化、
 无效样本、流末尾不满一段的块、两级卷积、五种作业跨度逐位相同；dspsr `optimize_fft.c` 的 FFT 长度规则；对 `tests/data/dada/dspsr_dedispersed_dm10.f32`
 逐样本比较 dspsr 的消色散电压）、`tests/unit/test_filterbank.cpp`（`ctest -R filterbank`；对照逐项写出的离散傅里叶变换：FPT/TFP 两种布局、
 1 路进 8 路出与 3 路进 12 路出、无效样本、流末尾不满一块、不带权重的流、四种窗、五种作业跨度逐位相同；单频信号只落在自己的通道里，
-通道的频率与它所在的位置一致；对 `tests/data/dada/dspsr_filterbank_8*.f32` 逐样本比较 dspsr 分通道后的电压）、`tests/unit/test_fft.cpp`（`ctest -R fft`；两种后端跑同一份：含义对照直接写出的求和与几个已知的变换，每个逆变换撤销
+通道的频率与它所在的位置一致；对 `tests/data/dada/dspsr_filterbank_8*.f32` 逐样本比较 dspsr 分通道后的电压；消色散在滤波器组里时
+对照逐项写出的正变换、核和逆变换：每通道 8、16、32 个 bin，段回退一到三步，两种布局、三个输入通道、Hanning 窗、无效样本，
+五种作业跨度逐位相同，流开始与流末尾哪些输出无效逐个核对；dspsr 为「同时做」选的 FFT 长度，8 种配置的输出样本数与它跑出来的一样；
+规划器的融合规则：两个、三个 `dedisperse` 并成一个之后与直接写出来的逐位相同、扇出时不融合、`nfft` 不一致时不融合、`fuse` 关闭
+时不融合，而消色散与滤波器组相邻时保持分开、三者的输出确实不同）、
+`tests/unit/test_flow.cpp` 的融合一节（`ctest -R flow_model`；玩具节点的融合规则：链上的三个并成一个、结果与不融合时相同，
+上游另有读者时不融合，喂它的不是紧挨着的前一个节点时照样融合，规则拒绝时不融合，`fuse` 关闭时不融合）、`tests/unit/test_fft.cpp`（`ctest -R fft`；两种后端跑同一份：含义对照直接写出的求和与几个已知的变换，每个逆变换撤销
 正变换，长度含 2 的幂与其它数，多线程同时调用）、`tests/unit/test_dada.cpp`（`ctest -R dada`；头文件的每个键、dspsr `BitTable` 的电平表逐一算出为参照、时间、字节对齐的
 读取、经规划器折叠写出）。用一组玩具节点覆盖契约的每个部分，
 并以「整条流一次算完」的独立实现为参照，验证结果与作业跨度无关（`0/4/8/16/64/1000`）、未知长度的流、

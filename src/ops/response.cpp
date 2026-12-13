@@ -36,9 +36,13 @@ void Dedispersion::build(const Observation& /*input*/, const Channel& channel, s
     const double delay_constant = 1e6 * dispersion_measure_ / kDmDispersion;
     const double coefficient = -sign * 2.0 * kPi * delay_constant / (centre * centre);
     const double bin_width = channel.width_mhz / static_cast<double>(nfft);
-    for (std::uint64_t k = 0; k < nfft; ++k) {
-        const std::int64_t index = static_cast<std::int64_t>(k < nfft / 2 ? k : k - nfft);
-        const double offset = static_cast<double>(index) * bin_width;
+    const std::int64_t bins = static_cast<std::int64_t>(nfft);
+    for (std::int64_t k = 0; k < bins; ++k) {
+        // How far the bin is from the centre of the channel: the first bin is the centre of a
+        // channel that is centred, and an edge of one that is not.
+        const double offset = channel.centred
+                                  ? static_cast<double>(k < bins / 2 ? k : k - bins) * bin_width
+                                  : (static_cast<double>(k) - 0.5 * static_cast<double>(bins)) * bin_width;
         values[k] *= std::polar(1.0, coefficient * offset * offset / (centre + offset));
     }
 }

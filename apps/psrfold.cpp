@@ -2,10 +2,10 @@
 //
 //   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] [-D DM] [-F N] -o ARCHIVE [options] FILE
 //
-// The smallest front end there is: it says "split into channels, dedisperse, fold, then write" and
+// The smallest front end there is: it says "dedisperse, split into channels, fold, then write" and
 // leaves the rest to the planner, which puts in whatever the input needs first, such as unpacking
-// it, and detecting it when it holds voltages. FILE is PSRFITS search-mode data or a DADA file.
-
+// it and detecting it when it holds voltages. FILE is PSRFITS search-mode data or a DADA file.
+//
 #include "phasotron/io/file_source.hpp"
 #include "phasotron/ops/registry.hpp"
 #include "phasotron/pipeline/defaults.hpp"
@@ -41,9 +41,9 @@ void usage(const char* name) {
                  "  -D DM           coherently dedisperse voltages with this dispersion measure, in\n"
                  "                  pc/cm^3, before they are detected; 0 for none, as with dspsr's -D\n"
                  "  -E FILE         fold with a polyco file instead of a period\n"
-                 "  -F N[:B]         split each channel into N channels with an FFT before the detection;\n"
-                 "                  :B puts the dedispersion before it, as with dspsr's -F (its :D is not\n"
-                 "                  made yet)\n"
+                 "  -F N[:D|:B]      split each channel into N channels with an FFT before the detection;\n"
+                 "                  :D puts the dedispersion inside that FFT and :B before it, as with\n"
+                 "                  dspsr's -F; without either it comes after the filterbank\n"
                  "  -t-taper NAME   window each block of that FFT: hanning, welch, bartlett, top_hat\n"
                  "  -cepoch EPOCH    time of phase zero, an MJD or the start of the data (start);\n"
                  "                  MJD 0 unless given, as with dspsr's -c alone\n"
@@ -153,6 +153,7 @@ int main(int argc, char** argv) {
         // dspsr's -F: the number of channels, then optionally where the dedispersion goes.
         std::string channels;
         bool dedisperse_first = false;
+        bool dedisperse_inside = false;
         if (!filterbank.empty()) {
             const std::size_t colon = filterbank.find(':');
             channels = filterbank.substr(0, colon);
@@ -166,11 +167,7 @@ int main(int argc, char** argv) {
                             "-F needs voltages to split into channels, but the file holds detected samples");
             }
             if (where == "D" || where == "d") {
-                if (dm != 0.0) {
-                    throw Error(phasotron::ErrorCode::NotImplemented,
-                                "-F N:D dedisperses inside the filterbank, which is not implemented yet; -F N puts "
-                                "the dedispersion after it");
-                }
+                dedisperse_inside = true;
             } else if (where == "B" || where == "b") {
                 dedisperse_first = true;
             } else if (!where.empty() && where.find_first_not_of("0123456789") == std::string::npos) {
@@ -220,19 +217,25 @@ int main(int argc, char** argv) {
         const double length = std::stod(fold.at("subint"), &used);
         write["Lmin"] = minimum.empty() ? std::to_string(0.1 * length) : minimum;
         Flow flow;
-        // After the filterbank, where dspsr puts it unless told otherwise: a short convolution on
-        // each channel instead of a long one on the whole band.
+        // The three places dspsr puts the dedispersion are three different operations, so each is
+        // written as it runs. Inside the filterbank (-F N:D) it is the filterbank itself, over the
+        // bins of each channel. In front of it (-F N:B) it is a convolution of the whole band.
+        // Without -F, and with plain -F N, it comes after the filterbank, where dspsr puts it
+        // unless told otherwise: a short convolution on each channel.
         if (dm != 0.0 && dedisperse_first) {
             flow.add("dedisperse", Params{{"dm", dispersion}});
         }
         if (!channels.empty()) {
             Params params{{"n", channels}};
+            if (dm != 0.0 && dedisperse_inside) {
+                params["dm"] = dispersion;
+            }
             if (!taper.empty()) {
                 params["taper"] = taper;
             }
             flow.add("filterbank", params);
         }
-        if (dm != 0.0 && !dedisperse_first) {
+        if (dm != 0.0 && !dedisperse_first && !dedisperse_inside) {
             flow.add("dedisperse", Params{{"dm", dispersion}});
         }
         flow.add("fold", fold);
@@ -242,6 +245,7 @@ int main(int argc, char** argv) {
         phasotron::register_builtin_nodes(nodes);
         Planner planner;
         phasotron::register_default_converters(planner);
+        phasotron::register_default_fusions(planner);
         Plan plan = planner.plan(flow, *source, nodes);
         if (print_plan || verbose) {
             std::printf("%s", plan.describe().c_str());

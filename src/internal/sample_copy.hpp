@@ -1,5 +1,6 @@
 // Copying complex samples between a plane of a signal and a run of adjacent ones, whichever time
-// layout the signal has. Shared by the nodes of the convolution family.
+// layout the signal has, and multiplying a spectrum by factors. Shared by the nodes of the
+// convolution family.
 #pragma once
 
 #include <cstdint>
@@ -28,6 +29,16 @@ inline void scatter(const float* from, float* to, std::int64_t stride, std::int6
     for (std::int64_t i = 0; i < count; ++i, from += 2, to += stride) {
         to[0] = from[0];
         to[1] = from[1];
+    }
+}
+
+//! Multiply the `nfft` complex values of `values` by those of `factors`, all interleaved floats.
+inline void multiply(float* values, const float* factors, std::int64_t nfft) {
+    for (std::int64_t k = 0; k < 2 * nfft; k += 2) {
+        const float re = values[k];
+        const float im = values[k + 1];
+        values[k] = re * factors[k] - im * factors[k + 1];
+        values[k + 1] = re * factors[k + 1] + im * factors[k];
     }
 }
 

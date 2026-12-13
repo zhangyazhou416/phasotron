@@ -9,7 +9,7 @@
 - **流程**：流程是数据。dspsr 选项或 `--flow` 生成 `Flow`，规划器编译成 `Plan`（`--print-plan` 可见），
   再由 `Runtime` 执行；并行纯前缀 + 有序归约，`--threads N` 不改变结果。
 - **计算**：CPU 多核基线；可选 CUDA；未来其他计算卡通过后端插件接入。
-- **算法**：相干消色散的响应可相乘；独立卷积可换 FFT overlap-save / 时域 FIR，也可融合进滤波器组（`-F N:D`）；相位模型 exact/taylor。
+- **算法**：相干消色散的响应可相乘；独立卷积可换 FFT overlap-save / 时域 FIR，也可放进滤波器组的 FFT 里（`-F N:D`）；相位模型 exact/taylor。
 - **构建**：CMake + C++17，无 PSRCHIVE / SWIG；CUDA/jue 为可选依赖。
 
 设计文档：
@@ -48,7 +48,10 @@ PSRCHIVE 的 `vap`、`pam`、`pdv` 都能直接读。DADA 基带文件（如 jue
 频带可以分成通道：`psrfold -F 8 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -o out.ar baseband.dada`
 在检测前放一个 `filterbank(n=8)`，同 dspsr 的默认放在消色散之后（`-F N:B` 放在之前，`-t-taper` 加窗）。
 每 8 个样本的 FFT 给出 8 个通道各一个样本，通道按频率沿频带排列，正是 dspsr 档案里的次序：分出的电压与 `dspsr -F 8` 的相差不超过 1e-7，
-折叠出的档案同样只差舍入（`tests/data/dada`）。`-F` 与 `-D` 同用时档案还没有对标：dspsr 的折叠会按通道补上色散相位，这部分待实现。
+折叠出的档案同样只差舍入（`tests/data/dada`）。消色散也可以放进滤波器组的 FFT 里：`-F 8:D` 写成 `filterbank(n=8, dm=10)`，
+分出的电压与 `dspsr -F 8:D` 的相差不超过 1.4e-7，档案同样只差舍入。`-F N:B`、`-F N` 加 `-D`、`-F N:D` 是三种不同的运算
+（`docs/PROCESSING_FLOW.md` §5.5），规划器不会把其中一种换成另一种；它并在一起的只有相连的两个 `dedisperse`。
+`-F N` 之后再 `-D` 的结果不与这台 dspsr 对标：它在这条路上把消色散核转了半个通道（`docs/DETAILED_DESIGN.md` §5.4）。
 
 ## 处理流程模型
 
@@ -104,6 +107,6 @@ PHASOTRON_THROW(UnsupportedFormat, "unknown format: {}", path);
 
 > 当前进度：最小闭环已打通并通过测试——日志/错误基础设施、`MJD`/`Observation`、相位预测层、PSRFITS search 读取、
 > `unpack`/`detect`/`fold`/`write` 节点、`psrfold`、DADA 基带文件读取、FFT、相干消色散（`convolve`、`dedisperse`）与滤波器组（`filterbank`）；
-> 折叠、写出、消色散和分通道的结果都已和 dspsr 逐值对比。
-> 下一步（`docs/PROCESSING_FLOW.md` §12）：卷积与滤波器组的融合规则（`-F N:D`）、折叠时的通道间色散相位，然后是 dspsr 兼容前端与
-> `--flow` 解析器、作业池（`--threads`）、读 DADA 环形缓冲的 `RingSource`（jue 写入的环）、CUDA 后端。
+> 折叠、写出、消色散和分通道的结果都已和 dspsr 逐值对比，消色散放进滤波器组的也一样。
+> 下一步（`docs/PROCESSING_FLOW.md` §12）：通道间的整数样本移位与 `scrunch`（`-K`）、卷积与滤波器组的 Nyquist 输入，然后是 dspsr
+> 兼容前端与 `--flow` 解析器、作业池（`--threads`）、读 DADA 环形缓冲的 `RingSource`（jue 写入的环）、CUDA 后端。

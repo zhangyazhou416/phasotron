@@ -272,10 +272,9 @@ void Runtime::run_job(const Signal& head) {
         Signal in = stage_window(stage, feed);
         const std::uint64_t in_span = in.window.size();
 
-        // Output j needs inputs up to j*q/p, so a short final window yields fewer outputs.
-        const Rational& ratio = stage.contract.ratio;
-        const std::uint64_t out_span =
-            in_span == 0 ? 0 : (in_span - 1) * ratio.p / ratio.q + 1;
+        // Output j lines up with input j*q/p, so a short final window yields fewer outputs,
+        // unless the node makes its outputs in blocks.
+        const std::uint64_t out_span = stage.node->outputs_of(stage.contract, in_span);
         Signal out = output_window(stage);
         out.window = Window{stage.produced, stage.produced + out_span};
         out.epoch = output_epoch(feed, stage, stage.produced);

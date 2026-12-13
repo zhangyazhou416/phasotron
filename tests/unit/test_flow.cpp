@@ -138,6 +138,48 @@ void report_difference(const char* what, const Folded& got, const Folded& want) 
     }
 }
 
+//! Keeping every q-th sample, and every q'-th of those, is keeping every q*q'-th sample. A product
+//! over eight is left alone: a fusion may say no.
+const Planner::Fusion kThinning = [](phasotron::Params& downstream, const phasotron::Params& upstream) {
+    const std::uint64_t a = std::stoull(downstream.at("q"));
+    const std::uint64_t b = std::stoull(upstream.at("q"));
+    if (a * b > 8) {
+        return false;
+    }
+    downstream["q"] = std::to_string(a * b);
+    return true;
+};
+
+//! compile() with the fusion of the downsamplings registered.
+Plan compile_fused(const Flow& flow, const phasotron::Source& source, bool fuse = true) {
+    NodeRegistry nodes = registry();
+    Planner planner;
+    planner.options().job_span = 8;
+    planner.options().auto_insert = true;
+    planner.options().fuse = fuse;
+    planner.add_converter(Domain::Baseband, Domain::Detected, "square");
+    planner.add_fusion("downsample", "downsample", kThinning);
+    return planner.plan(flow, source, nodes);
+}
+
+//! Run `plan` over `source`.
+void execute(Plan& plan, toy::Ramp& source) {
+    phasotron::Runtime runtime(plan);
+    runtime.run(source);
+}
+
+//! The folded result of running `plan` over `source`.
+Folded folded(Plan& plan, toy::Ramp& source) {
+    execute(plan, source);
+    const toy::Histogram& result = histogram(plan);
+    return Folded{result.sums(), result.hits()};
+}
+
+//! The histogram of the stage `at`.
+const toy::Histogram& histogram_at(const Plan& plan, std::size_t at) {
+    return dynamic_cast<const toy::Histogram&>(*plan.stages()[at].node);
+}
+
 //! The message of the Error thrown by `action`, or empty when it does not throw.
 template <typename Action>
 std::string thrown(Action action, ErrorCode* code = nullptr) {
@@ -466,6 +508,127 @@ void test_bad_input() {
     CHECK(!thrown([] { static_cast<void>(phasotron::make_rational(1, 0)); }).empty());
 }
 
+void test_fusion() {
+    testkit::section("fusion");
+    toy::Ramp source(40);
+    Flow chain;
+    chain.add("boxcar", {{"n", "4"}});
+    chain.add("downsample", {{"q", "2"}});
+    chain.add("downsample", {{"q", "3"}});
+    chain.add("histogram", {{"nbin", "8"}, {"subint", "7"}});
+
+    // Every other sample, and every third of those, is every sixth sample: two nodes are made
+    // one that says so, and the rest of the flow is as it was. The square the planner puts in
+    // is not in the flow as written.
+    Plan plan = compile_fused(chain, source);
+    CHECK(plan.stages().size() == 4);
+    CHECK(plan.describe().find("flow:  boxcar(n=4) | downsample(q=6) | histogram(nbin=8, subint=7)\n") !=
+          std::string::npos);
+    CHECK(plan.stages()[2].kind == "square" && plan.stages()[2].auto_inserted);
+    const Folded want = reference(source, Settings{4, 6, 8, 7});
+    const Folded got = folded(plan, source);
+    if (!same(got, want)) {
+        report_difference("two downsamplings made one", got, want);
+    }
+    CHECK(same(got, want));
+
+    // Kept apart, they come to the same.
+    Plan apart = compile_fused(chain, source, false);
+    CHECK(apart.stages().size() == 5);
+    CHECK(apart.stages()[1].kind == "downsample" && apart.stages()[2].kind == "downsample");
+    CHECK(apart.lookback() == plan.lookback());
+    const Folded unfused = folded(apart, source);
+    if (!same(unfused, want)) {
+        report_difference("two downsamplings kept apart", unfused, want);
+    }
+    CHECK(same(unfused, want));
+
+    // The sum of what each histogram folds, and how many samples went into it.
+    const auto total = [](const toy::Histogram& fold) {
+        std::pair<double, std::uint64_t> sum{0.0, 0};
+        for (const auto& sub : fold.sums()) {
+            for (const double value : sub) {
+                sum.first += value;
+            }
+        }
+        for (const auto& sub : fold.hits()) {
+            for (const std::uint64_t hits : sub) {
+                sum.second += hits;
+            }
+        }
+        return sum;
+    };
+    // The square of what boxcar(4) makes of sample j, where that is worth something.
+    const auto value = [&source](std::uint64_t j) {
+        const double made = 4.0 * static_cast<double>(j) - 6.0;
+        return made * made;
+    };
+    std::pair<double, std::uint64_t> every_second{0.0, 0};
+    for (std::uint64_t j = 4; j < 40; j += 2) {
+        every_second.first += value(j);
+        ++every_second.second;
+    }
+    std::pair<double, std::uint64_t> every_sixth{0.0, 0};
+    for (std::uint64_t j = 6; j < 40; j += 6) {
+        every_sixth.first += value(j);
+        ++every_sixth.second;
+    }
+
+    // A downsampling that something else reads as well is left whole, so that that still gets
+    // every second sample, and not every sixth.
+    Flow forked;
+    forked.add("boxcar", {{"n", "4"}});
+    forked.add("downsample", {{"q", "2"}});
+    forked.add("histogram", {{"nbin", "2"}, {"subint", "5"}}, "downsample#1");
+    forked.add("downsample", {{"q", "3"}}, "downsample#1");
+    forked.add("histogram", {{"nbin", "2"}, {"subint", "5"}});
+    Plan shared = compile_fused(forked, source);
+    CHECK(shared.stages().size() == 7);
+    CHECK(shared.stages()[1].kind == "downsample" && shared.stages()[4].kind == "downsample");
+    execute(shared, source);
+    CHECK(total(histogram_at(shared, 3)) == every_second);
+    CHECK(total(histogram_at(shared, 6)) == every_sixth);
+
+    // A node fed by one further back than the node before it takes that one over all the same.
+    // Here every second sample goes two ways: to a histogram, and through a second downsampling
+    // to another.
+    Flow apart_in_order;
+    apart_in_order.add("boxcar", {{"n", "4"}});
+    apart_in_order.add("downsample", {{"q", "2"}});
+    apart_in_order.add("histogram", {{"nbin", "2"}, {"subint", "5"}}, "boxcar#1");
+    apart_in_order.add("downsample", {{"q", "3"}}, "downsample#1");
+    apart_in_order.add("histogram", {{"nbin", "2"}, {"subint", "5"}});
+    Plan jumped = compile_fused(apart_in_order, source);
+    // The node that took over sits where the one it took over sat. The first histogram is fed
+    // by the boxcar, and folds every sample; the second by the downsampling, every sixth.
+    std::pair<double, std::uint64_t> every_one{0.0, 0};
+    for (std::uint64_t j = 3; j < 40; ++j) {
+        every_one.first += value(j);
+        ++every_one.second;
+    }
+    CHECK(jumped.stages().size() == 6);
+    CHECK(jumped.stages()[1].kind == "downsample");
+    CHECK(jumped.describe().find("boxcar(n=4) | { downsample(q=6) | histogram(nbin=2, subint=5) ; histogram(nbin=2, "
+                                 "subint=5) }") != std::string::npos);
+    execute(jumped, source);
+    CHECK(total(histogram_at(jumped, 3)) == every_one);
+    CHECK(total(histogram_at(jumped, 5)) == every_sixth);
+
+    // What the fusion says no to stays apart.
+    Flow thin;
+    thin.add("downsample", {{"q", "4"}});
+    thin.add("downsample", {{"q", "4"}});
+    Plan refused = compile_fused(thin, source);
+    CHECK(refused.stages().size() == 2);
+    CHECK(refused.describe().find("downsample(q=4) | downsample(q=4)") != std::string::npos);
+
+    // The first node has nothing in front of it to take over.
+    Flow single;
+    single.add("downsample", {{"q", "2"}});
+    Plan alone = compile_fused(single, source);
+    CHECK(alone.stages().size() == 1);
+}
+
 void print_plan() {
     toy::Ramp source(40);
     const Plan plan = compile(chain(Settings{}), source, 16);
@@ -486,6 +649,7 @@ int main() {
     test_auto_insert();
     test_flow_text();
     test_bad_input();
+    test_fusion();
     print_plan();
     return testkit::report("flow model");
 }

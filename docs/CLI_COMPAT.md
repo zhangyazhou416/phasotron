@@ -119,7 +119,7 @@ option '-D' missing required argument
 |---|---|---|---|---|
 | `-D` | DM | 色散量；基带时触发相干消色散 | Exact | DM=0 关闭相干路径；额外接受 `--dm` |
 | `-K` | — | **去除通道间色散延迟（非相干）** | Exact | 不是相干消色散 |
-| `-F` | `N[:D\|:B]` | N 通道 filterbank；`D`=during，`B`=before，默认 after | Exact | `D` = 响应在滤波器组内施加（规划器融合，记作 `pfb`） |
+| `-F` | `N[:D\|:B]` | N 通道 filterbank；`D`=during，`B`=before，默认 after | Exact | `D` = 响应在滤波器组内施加（`filterbank(n, dm)`，记作 `pfb`） |
 | `-IF` | `N[:D]` | 逆滤波器组 | Exact | getopt_long_only 也接受 `--IF` |
 | `-dr` | — | 逆 PFB 去涟漪 | Exact | |
 | `-t-taper` | name | 时域窗 | Exact | hanning/welch/bartlett/tukey/top_hat |
@@ -247,7 +247,7 @@ psrfold -D 100 jue://dada
 | `--flow "<expr>"` | expr | 显式声明处理流程（[PROCESSING_FLOW.md §5](PROCESSING_FLOW.md)）；与描述处理步骤的 dspsr 选项互斥 |
 | `--print-plan[=json]` | — | 打印规划结果（流程、窗口几何、实现绑定）后退出 |
 | `--strict-flow` | — | 关闭规划器的自动补全 |
-| `--no-fuse` | — | 关闭规划器的融合规则 |
+| `--no-fuse` | — | 关闭规划器的融合规则（目前只把相连的两个 `dedisperse` 并成一个；命令行开关随 `--flow` 解析器来，现在是 `Planner::Options::fuse`） |
 | `--list-nodes` | — | 列出可用节点、参数与契约 |
 | `--job-seconds` | s | 作业跨度；默认自动 |
 

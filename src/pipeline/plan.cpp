@@ -86,16 +86,59 @@ void Planner::add_converter(Domain from, Domain to, std::string kind, Params par
     converters_[std::make_pair(from, to)] = std::make_pair(std::move(kind), std::move(params));
 }
 
+void Planner::add_fusion(std::string downstream, std::string upstream, Fusion fusion) {
+    fusions_[std::make_pair(std::move(downstream), std::move(upstream))] = std::move(fusion);
+}
+
+Flow Planner::fused(const Flow& flow) const {
+    // The nodes that stand, each with the node it is fed by, under the ids they have in the flow.
+    std::vector<Flow::NodeSpec> kept;
+    for (std::size_t i = 0; i < flow.nodes().size(); ++i) {
+        const Flow::NodeSpec& spec = flow.nodes()[i];
+        Flow::NodeSpec node = spec;
+        if (node.input.empty() && i != 0) {
+            node.input = flow.nodes()[i - 1].id;
+        }
+        // A node takes over the one that feeds it when nothing else reads that one, so that its
+        // output is not wanted any more. The node takes its place, where its own input is still
+        // in front of it.
+        const auto feed = std::find_if(kept.begin(), kept.end(),
+                                       [&node](const Flow::NodeSpec& standing) { return standing.id == node.input; });
+        if (feed != kept.end() && flow.consumers(flow.index(node.input)).size() == 1) {
+            const auto rule = fusions_.find(std::make_pair(spec.kind, feed->kind));
+            if (rule != fusions_.end()) {
+                Params params = spec.params;
+                if (rule->second(params, feed->params)) {
+                    node.params = std::move(params);
+                    node.input = feed->input;
+                    *feed = std::move(node);
+                    continue;
+                }
+            }
+        }
+        kept.push_back(std::move(node));
+    }
+    // The nodes that have been made one leave gaps in the numbers of their kind.
+    Flow out;
+    std::map<std::string, std::string> ids;
+    for (const Flow::NodeSpec& node : kept) {
+        out.add(node.kind, node.params, node.input.empty() ? std::string() : ids[node.input]);
+        ids[node.id] = out.nodes().back().id;
+    }
+    return out;
+}
+
 Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& registry) const {
     const SignalType& source_type = source.info();
     if (source_type.rate != Rational{1, 1}) {
         throw Error(ErrorCode::InvalidArgument, "source rate must be 1");
     }
 
+    const Flow graph = options_.fuse ? fused(flow) : flow;
     Plan plan;
-    plan.flow_ = flow.to_string();
-    plan.stages_.reserve(flow.nodes().size() + kMaxAutoInserts);
-    std::vector<int> stage_of(flow.nodes().size(), -1);
+    plan.flow_ = graph.to_string();
+    plan.stages_.reserve(graph.nodes().size() + kMaxAutoInserts);
+    std::vector<int> stage_of(graph.nodes().size(), -1);
     std::uint64_t auto_count = 0;
 
     // 1. Instantiate the nodes in order, checking every input against the upstream output and
@@ -171,11 +214,11 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
         return static_cast<int>(plan.stages_.size()) - 1;
     };
 
-    for (std::size_t i = 0; i < flow.nodes().size(); ++i) {
-        const Flow::NodeSpec& spec = flow.nodes()[i];
+    for (std::size_t i = 0; i < graph.nodes().size(); ++i) {
+        const Flow::NodeSpec& spec = graph.nodes()[i];
         int upstream = -1;
         if (!spec.input.empty()) {
-            upstream = stage_of[flow.index(spec.input)];
+            upstream = stage_of[graph.index(spec.input)];
         }
         const SignalType in_type =
             upstream < 0 ? source_type : plan.stages_[static_cast<std::size_t>(upstream)].out_type;

@@ -925,14 +925,24 @@ for each valid block:
 - 增益：每个样本是块的 FFT 除以 √nfft。dspsr 两个变换都不归一，把响应除以 √(nsamp_fft·freq_res)，`freq_res` = 1 时就是这个。
 - 窗（`taper`）：块的样本先乘窗再做 FFT，形状同 dspsr 的 `Apodization`（`Hanning` 用 double 算，`Welch`、`Bartlett` 用 float 算，
   这里照做）；`none`、`top_hat` 是不乘。dspsr 的 `Tukey` 窗要卷积的 `impulse_pos/neg` 定过渡带，随卷积的窗一起实现。
-- 滤波器组之后再卷积（`-F N` 加 `-D`）时核的次序，为融合记一笔：一个 bin 一个通道的滤波器组，输出通道 k 的样本就是输入乘上
+- 把响应乘在同一块 FFT 上（`-F N:D`，`filterbank(n, dm)`）：`Filterbank` 收一组 `Response`，每通道 `nfft` 个 bin，块长
+  S·nfft。核对每个输出通道在它自己的频带里求值，从一条边到另一条、按频率的次序（`Channel::centred = false`），正是 dspsr
+  `PlasmaResponse::build` 在输入不以 DC 为中心时的算法（`chan_cfreq = centre − bw/2 + (ichan + ½)·chanwidth`，`freq = ipt·binwidth −
+  chanwidth/2`）：`dspsr -F 8:D -D 10 -dump Detection` 与这个模型逐块相同。冲激响应按输出通道的采样率算（dspsr
+  `PlasmaResponse::configure` 之后的 `get_sampling_rate()`）。FFT 长度的规则是 dspsr `OptimalFFT::get_nfft` 的 `simultaneous` 情形
+  （`optimal_resolution`）：代价 [c(S·R) + S·c(R)]/((R − nfilt)·S)，新长度严格更小才取，64 通道、DM 400 时 8 与 16 的代价相等、留 8。
+  dspsr 的输出 m 对应 Phasotron 的第 m + back·(nfft − nfilt) 个输出。它的增益是 1/√(N·R)，这里是逆变换之后再乘 √(nfft/N)，相同。
+- `Convolution` 与 `Filterbank` 共用 FFT 长度和段回退步数的规则（`src/internal/fft_length.hpp`）：单流的 `optimize_fft.c`、同时做的
+  `OptimalFFT`，以及段回退几步：冲激响应前后共多少样本就回退多少步（⌈nfilt/step⌉，至少一步），段于是不晚于它对应的输入结束，
+  任何输出都不需要自己之后的样本。
+- 滤波器组之后再卷积（`-F N` 加 `-D`）时核的次序：一个 bin 一个通道的滤波器组，输出通道 k 的样本就是输入乘上
   e^(−2πikn/nfft) 再每 nfft 个取一个，频谱以通道频率为中心，是双带的：它的第 j 个 FFT bin 对应偏离通道中心
   j·chanwidth/nfft（从 nfft/2 起为负），`Dedispersion::build` 用的正是这个次序。这台机器上装的 dspsr 不是这样：
   `Response::swap_as_needed` 对多通道、以 DC 为中心的输入先把核转 −nfft/2，再对双带输入把每个通道的两半交换，两步互相抵消，
   核留在 `ipt·binwidth − chanwidth/2` 的次序（`dspsr -F 8 -D 10 -dump Detection` 与按这个次序卷积的模型相差 6e-5，
   与按数据次序的相差 0.2–0.3）。差别是每个通道的两半各差半个通道内的展宽，小于一个样本。
-- 只收复数电压。每通道多于一个 bin 的 `freq_res`、把响应乘在同一块 FFT 上（`During`，§5.3 之后的融合规则）、Nyquist 输入、
-  `passband`、`zero_DM`、`deripple` 待实现。
+- 只收复数电压。不带响应的 `freq_res`（节点能算，但这台 dspsr 在这种配置下写进档案的通道频率与数据的位置不符，`psrfold` 不给）、
+  Nyquist 输入、`passband`、`zero_DM`、`deripple` 待实现。
 
 ### 5.5 InverseFilterbank
 
@@ -1399,8 +1409,9 @@ class Runtime {
 `-Lepoch` 接受 MJD（`Mjd::parse` 按书写的数字读）或 `start`（数据的起点），同 dspsr 的拼法。`-D DM` 在折叠前放一个
 `dedisperse(dm=DM)`，规划器补上解包和检测；`-D 0` 什么都不放；检测后的数据没有相位可去，报错并说明 `-K` 未实现。dspsr 对
 基带输入默认就做相干消色散，不带 `-D` 时报 DM unknown；Phasotron 只在给了 `-D` 时才做。`-F N` 在检测前放一个 `filterbank(n=N)`，
-同 dspsr 的默认（`After`）放在消色散之后；`-F N:B` 放在消色散之前；`-F N:D`（把响应乘在滤波器组的 FFT 里）和 `-F N:R`（频率
-分辨率）报「未实现」；`-t-taper NAME` 是它的 `taper`。检测后的数据没有电压可分，`-F` 报错。用 `getopt_long_only`，
+同 dspsr 的默认（`After`）放在消色散之后；`-F N:B` 放在消色散之前；`-F N:D` 写成 `filterbank(n, dm)`，消色散在它的 FFT 里
+（三个位置是三种运算，PROCESSING_FLOW §5.5）；`-F N:R`（频率分辨率）报「未实现」；
+`-t-taper NAME` 是它的 `taper`。检测后的数据没有电压可分，`-F` 报错。用 `getopt_long_only`，
 `-cepoch`、`-Lepoch`、`-t-taper` 这类拼在一起的长选项照 dspsr 的拼写接受。其余选项随卷积族和 `--flow` 解析器来。
 
 ### 9.2 `psrfil`

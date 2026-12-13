@@ -4,6 +4,7 @@
 #include "phasotron/io/source.hpp"
 #include "phasotron/pipeline/flow.hpp"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -65,26 +66,43 @@ private:
     std::uint64_t lookback_ = 0;
 };
 
-//! Turns a Flow into a Plan: checks types, inserts converters and derives the window geometry.
+//! Turns a Flow into a Plan: checks types, makes one node of two where a fusion says how,
+//! inserts converters and derives the window geometry.
 class Planner {
 public:
     struct Options {
         std::uint64_t job_span = 0;            // 0 = automatic; otherwise a request that is rounded up as needed.
         std::uint64_t min_job_span = 1 << 16;  // Floor for the automatic choice, in source samples.
         bool auto_insert = true;               // Insert a converter wherever one is registered.
+        bool fuse = true;                      // Make one node of two wherever a fusion is registered.
     };
+
+    //! Changes the parameters of a node so that it does the work of the one feeding it too, and
+    //! returns false when it cannot.
+    using Fusion = std::function<bool(Params& downstream, const Params& upstream)>;
 
     Options& options() noexcept { return options_; }
 
     //! Register the node kind that turns `from` into `to`, e.g. Raw -> Baseband: "unpack".
     void add_converter(Domain from, Domain to, std::string kind, Params params = {});
 
+    //! Register that a node of kind `downstream` that is fed by nothing but a node of kind
+    //! `upstream` may take over the work of the two, and sit in its place. A fusion has to keep
+    //! what the flow computes: it is a way of doing the same with fewer nodes, not of choosing
+    //! another operation. None applies where something else reads the upstream node as well, so
+    //! that its output is still made.
+    void add_fusion(std::string downstream, std::string upstream, Fusion fusion);
+
     //! Throws Error with the offending node and its path when the flow does not type-check.
     Plan plan(const Flow& flow, const Source& source, const NodeRegistry& registry) const;
 
 private:
+    //! The flow with every fusion that can be made made.
+    Flow fused(const Flow& flow) const;
+
     Options options_;
     std::map<std::pair<Domain, Domain>, std::pair<std::string, Params>> converters_;
+    std::map<std::pair<std::string, std::string>, Fusion> fusions_;
 };
 
 } // namespace phasotron
