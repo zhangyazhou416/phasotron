@@ -23,8 +23,10 @@ public:
         SignalType in_type;
         SignalType out_type;
         Contract contract;
+        Observation out_observation;      // Metadata of the output signal.
         Rational in_rate{1, 1};             // Input samples per source sample.
         Rational out_rate{1, 1};
+        double delay = 0.0;                 // Seconds by which the output lags the source.
         int upstream = -1;                  // Index of the upstream stage; -1 for the head.
         std::uint64_t window_capacity = 0;  // Input samples per full job, history included.
         std::uint64_t span_capacity = 0;    // Output samples per full job.

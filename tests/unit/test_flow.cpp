@@ -324,10 +324,12 @@ void test_type_errors() {
     // Raw data cannot be windowed until the unpack node exists.
     struct RawStub : public phasotron::Source {
         const SignalType& info() const override { return type; }
+        const phasotron::Observation& observation() const override { return meta; }
         phasotron::SourceCaps caps() const override { return {true, false, 1}; }
         std::uint64_t total_samples() const override { return 16; }
         bool read(std::uint64_t, std::uint64_t, phasotron::Signal&) override { return false; }
         SignalType type;
+        phasotron::Observation meta;
     } raw;
 
     Flow on_raw;

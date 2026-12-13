@@ -127,9 +127,11 @@ phase_per_sample = (1/rate) / pfold
 两个动词，每个节点只需要实现它们：
 
 ```cpp
-Contract contract(const SignalType& in, const Meta& meta) const;   // 规划期：纯函数，不碰数据
+Contract contract(const SignalType& in, Observation& meta) const;   // 规划期：纯函数，不碰数据
 void     process(const Signal& in, Signal& out, Context& ctx);     // 运行期：只依赖输入窗口
 ```
+
+`meta` 进来时描述输入，节点改写它来描述自己的输出（`detect` 改 `state`，`filterbank` 改频率轴），其余原样传下去。
 
 dspsr `Signal/General` 与 `Kernel/Classes` 里几十个操作类，归并后是 **4 类节点、十来种节点、5 种响应**（§4.3）。
 
@@ -151,11 +153,14 @@ struct SignalType {
 struct Window { std::uint64_t begin, end; };   // 有效区，绝对样本序号
 
 struct Signal {
-  SignalType type;
-  Window     window;      // 有效区
-  uint64_t   history;     // 有效区之前可读的样本数，恒等于节点的 lookback
-  BufferRef  data;        // 非拥有
-  BufferRef  weights;     // uint16，每样本每 (pol, chan) 平面一个；0 = 无效；可以为空
+  SignalType        type;
+  Window            window;      // 有效区
+  Mjd               epoch;       // 有效区第一个样本开始的时刻
+  const Observation* observation;// 频率轴、起始时刻、源名、DM……
+  const RawPacking*  raw;        // 仅 Raw：字节怎样编码样本（每行的 DAT_SCL/OFFS）
+  uint64_t          history;     // 有效区之前可读的样本数，恒等于节点的 lookback
+  BufferRef         data;        // 非拥有
+  BufferRef         weights;     // uint16，每样本每 (pol, chan) 平面一个；0 = 无效；可以为空
 };
 ```
 
@@ -164,9 +169,12 @@ struct Signal {
   需要转换时由规划器插入 `transpose` 节点，节点自己不转布局。
 - **`sample(i)` 以有效区起点为 0，`i` 一直可以取到 `-history`**。流刚开始时那些槽位是补出来的零、权重 0。
   节点因此永远按同一种方式访问历史，不需要知道自己处在流的哪个位置。
-- Raw 域的 `Signal` 里 `data` 指向原始字节、`type` 描述位布局；行级 `DAT_SCL/OFFS` 等格式细节随第一个 Reader 落地
-  （设计见 [DESIGN.md §5](DESIGN.md)）。
-- 观测元数据（频率轴、起始时刻、已施加的 DM）随 `Observation` 落地后加入：规划期是 `contract()` 的第二个参数，
+- **时间挂在信号上**：`epoch` 是有效区第一个样本的时刻，`sample_rate_hz()` 由 `Observation::rate_hz` 与
+  `type.rate` 相乘得到，于是任意样本的时刻是 `epoch + i / rate`。运行时按契约里的 `delay` 顺流推算 `epoch`，
+  节点不需要知道上游有没有延迟。
+- Raw 域的 `Signal` 里 `data` 指向原始字节、`type` 描述位布局；行级 `DAT_SCL/OFFS` 由 `RawPacking` 给出，
+  随第一个 Reader 落地（PSRFITS search，见 [DETAILED_DESIGN.md §4.3](DETAILED_DESIGN.md)）。
+- 观测元数据（频率轴、起始时刻、已施加的 DM）是 `Observation`（`core/observation.hpp`）：规划期是 `contract()` 的第二个参数，
   运行期挂在 `Signal` 上。
 
 ---
@@ -200,7 +208,7 @@ struct Contract {
 ```cpp
 class Node {
  public:
-  virtual Contract contract(const SignalType& in) const = 0;    // 规划期；类型不合适时抛 TypeMismatch
+  virtual Contract contract(const SignalType& in, Observation& meta) const = 0;  // 规划期；类型不合适时抛 TypeMismatch
   virtual void     process(const Signal& in, Signal& out) = 0;  // 运行期；只写 out 的有效区
   virtual void     reset() {}                                   // 间隙或 seek 之后
   virtual void     finish() {}                                  // 最后一个作业之后，例如交出部分积分
@@ -532,9 +540,10 @@ struct SourceCaps {
 
 class Source {
  public:
-  virtual const Meta&  info() const = 0;                       // 头 → SignalType(Raw) + Meta
-  virtual SourceCaps   caps() const = 0;
-  virtual bool         read(uint64_t sample, uint64_t nsamp, Signal& raw) = 0;
+  virtual const SignalType&   info() const = 0;              // 头 -> SignalType(Raw) + Observation
+  virtual const Observation&  observation() const = 0;
+  virtual SourceCaps          caps() const = 0;
+  virtual bool         read(uint64_t sample, uint64_t nsamp, Signal& raw) = 0;   // 同时给出 window 与 epoch
 };
 ```
 
@@ -621,8 +630,10 @@ class Source {
 
 | 本文内容 | 代码 | 状态 |
 |---|---|---|
-| `SignalType`、`Signal`、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
-| `Node`、`ReduceNode`、`Contract`、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
+| `Mjd`、`DateTime`（三段式时刻，算术与 PSRCHIVE 逐位一致） | `include/phasotron/core/time.hpp` | 已完成 |
+| `Observation`、`SignalState` | `include/phasotron/core/observation.hpp` | 已完成；`deripple`、PFB 参数待加 |
+| `SignalType`、`Signal`（含 `epoch`/`observation`/`RawPacking`）、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
+| `Node`、`ReduceNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
 | `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成；`FileSource`/`RingSource` 待实现 |
 | `Flow`（图 + 规范字符串） | `include/phasotron/pipeline/flow.hpp` | 已完成；`--flow` 解析器待实现 |
 | `Planner`（类型检查、自动补全、窗口几何、`describe`） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入、子积分表待实现 |

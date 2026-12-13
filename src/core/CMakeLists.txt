@@ -3,7 +3,9 @@
 set(PHASOTRON_CORE_SOURCES
     buffer.cpp
     log.cpp
+    observation.cpp
     signal.cpp
+    time.cpp
 )
 
 if(NOT PHASOTRON_SPDLOG_SYSTEM)

@@ -98,17 +98,19 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
     std::vector<int> stage_of(flow.nodes().size(), -1);
     std::uint64_t auto_count = 0;
 
-    // 1. Instantiate the nodes in order, checking every input against the upstream output.
-    //    Where a type does not fit and a converter is registered, insert one and try again.
-    const std::function<int(int, const SignalType&, const std::string&, const Params&, const std::string&,
-                            bool, std::size_t)>
-        place = [&](int from, const SignalType& type, const std::string& node_kind,
-                    const Params& node_params, const std::string& node_id, bool inserted,
-                    std::size_t depth) -> int {
+    // 1. Instantiate the nodes in order, checking every input against the upstream output and
+    //    letting each node say what it does to the metadata. Where a type does not fit and a
+    //    converter is registered, insert one and try again.
+    const std::function<int(int, const SignalType&, const Observation&, const std::string&, const Params&,
+                            const std::string&, bool, std::size_t)>
+        place = [&](int from, const SignalType& type, const Observation& in_observation,
+                    const std::string& node_kind, const Params& node_params, const std::string& node_id,
+                    bool inserted, std::size_t depth) -> int {
         std::unique_ptr<Node> instance = registry.create(node_kind, node_params, node_id);
+        Observation out_observation = in_observation;
         Contract contract;
         try {
-            contract = instance->contract(type);
+            contract = instance->contract(type, out_observation);
         } catch (const TypeMismatch& mismatch) {
             const auto converter =
                 converters_.find(std::make_pair(mismatch.got().domain, mismatch.expected()));
@@ -123,9 +125,10 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
                                                  node_id + hint);
             }
             const std::string fix_id = converter->second.first + "#auto" + std::to_string(++auto_count);
-            const int fix = place(from, type, converter->second.first, converter->second.second, fix_id,
-                                  true, depth + 1);
-            return place(fix, plan.stages_[static_cast<std::size_t>(fix)].out_type, node_kind,
+            const int fix = place(from, type, in_observation, converter->second.first,
+                                  converter->second.second, fix_id, true, depth + 1);
+            return place(fix, plan.stages_[static_cast<std::size_t>(fix)].out_type,
+                         plan.stages_[static_cast<std::size_t>(fix)].out_observation, node_kind,
                          node_params, node_id, inserted, depth + 1);
         } catch (const Error& error) {
             throw Error(error.code(), "error[flow]: " + std::string(error.what()) + "\n  path: " +
@@ -140,7 +143,9 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
         stage.in_type = type;
         stage.out_type = contract.out;
         stage.contract = contract;
+        stage.out_observation = std::move(out_observation);
         stage.upstream = from;
+        stage.delay = (from < 0 ? 0.0 : plan.stages_[static_cast<std::size_t>(from)].delay) + contract.delay;
         stage.node = std::move(instance);
         plan.stages_.push_back(std::move(stage));
         return static_cast<int>(plan.stages_.size()) - 1;
@@ -154,7 +159,10 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
         }
         const SignalType in_type =
             upstream < 0 ? source_type : plan.stages_[static_cast<std::size_t>(upstream)].out_type;
-        stage_of[i] = place(upstream, in_type, spec.kind, spec.params, spec.id, false, 0);
+        const Observation in_observation =
+            upstream < 0 ? source.observation()
+                         : plan.stages_[static_cast<std::size_t>(upstream)].out_observation;
+        stage_of[i] = place(upstream, in_type, in_observation, spec.kind, spec.params, spec.id, false, 0);
     }
 
     // 2. Window geometry: compose lookback, ratio and alignment along the flow.

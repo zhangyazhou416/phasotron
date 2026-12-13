@@ -220,21 +220,28 @@ CMake 选项：`PHASOTRON_BUILD_TESTS`（默认 ON）、`PHASOTRON_ENABLE_SANITI
 namespace phasotron {
 
 struct Mjd {
-  int64_t day  = 0;    // 整数 MJD（UT 日）
-  int32_t sec  = 0;    // 当日整数秒 [0, 86400)
+  std::int64_t  day = 0;    // 整数 MJD（UT 日）
+  std::int32_t  sec = 0;    // 当日整数秒 [0, 86400)
   double  frac = 0.0;  // 秒内小数 [0, 1)
 
   void normalize() noexcept;                 // 处理负值/溢出，保持 sec∈[0,86400), frac∈[0,1)
-  double seconds_since(const Mjd&) const noexcept;
-  Mjd    add_seconds(double) const noexcept;
-  double to_double_days() const noexcept;    // 仅显示/粗计算，禁止用于折叠相位
-  static Mjd from_double_days(double);
-  bool operator<(const Mjd&) const noexcept;
+  double seconds_since(const Mjd&) const noexcept;   // (this - other).in_seconds()
+  Mjd    add_seconds(double) const noexcept; // this + 秒
+  double in_days() const noexcept;           // 仅显示/粗计算，禁止用于折叠相位
+  double in_seconds() const noexcept;
+  static Mjd from_days(double);
+  DateTime to_datetime() const noexcept;     // 公历日期与时刻
+  bool operator<(const Mjd&) const noexcept; // 容差 2e-12 s，与 PSRCHIVE 一致
   bool operator==(const Mjd&) const noexcept;
 };
 
 } // namespace phasotron
 ```
+
+实现（`include/phasotron/core/time.hpp`）：三部分的加减、`add_seconds`、`in_seconds()` 的求值顺序、
+比较容差都与 PSRCHIVE 的 `MJD` 类相同，所以与 dspsr 的对照里时间轴不是差异来源；`operator*` 用于取子积分中点。
+`in_seconds()` 在 6 万天处只有约 1 µs 的分辨率——dspsr 默认 `-c` 折叠正是用它取 `fmod` 的，
+这个误差（约 3e-4 个 bin）属于 dspsr 本身，见 §7.1。
 
 规则：
 

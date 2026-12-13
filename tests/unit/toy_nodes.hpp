@@ -51,6 +51,9 @@ public:
 
     const phasotron::SignalType& info() const override { return type_; }
 
+    //! One sample per second, starting at MJD 58000.
+    const phasotron::Observation& observation() const override { return observation_; }
+
     phasotron::SourceCaps caps() const override { return phasotron::SourceCaps{true, false, 1}; }
 
     std::uint64_t total_samples() const override { return known_total_ ? count_ : 0; }
@@ -61,7 +64,9 @@ public:
         }
         count = std::min(count, count_ - sample);
         out.type = type_;
+        out.observation = &observation_;
         out.window = phasotron::Window{sample, sample + count};
+        out.epoch = observation_.start_time.add_seconds(static_cast<double>(sample) / observation_.rate_hz);
         out.history = 0;
         const std::uint64_t planes = type_.planes();
         if (type_.layout == phasotron::TimeLayout::FPT) {
@@ -115,6 +120,13 @@ private:
         return type;
     }
 
+    static phasotron::Observation make_observation() {
+        phasotron::Observation observation;
+        observation.rate_hz = 1.0;
+        observation.start_time = phasotron::Mjd(58000, 0, 0.0);
+        return observation;
+    }
+
     //! Element of a sample in the data, which follows the time layout.
     std::uint64_t index(std::uint64_t sample, int chan, int pol) const {
         const std::uint64_t chan_u = static_cast<std::uint64_t>(chan);
@@ -135,6 +147,7 @@ private:
     }
 
     phasotron::SignalType type_;
+    phasotron::Observation observation_ = make_observation();
     std::uint64_t count_;
     bool known_total_;
     std::vector<float> data_;
@@ -146,7 +159,7 @@ class Boxcar : public phasotron::Node {
 public:
     Boxcar(std::uint64_t n, std::uint64_t min_window) : n_(n), min_window_(min_window) {}
 
-    phasotron::Contract contract(const phasotron::SignalType& in) const override {
+    phasotron::Contract contract(const phasotron::SignalType& in, phasotron::Observation&) const override {
         phasotron::require_float(in, "boxcar");
         phasotron::Contract contract;
         contract.out = in;
@@ -184,7 +197,7 @@ class Downsample : public phasotron::Node {
 public:
     explicit Downsample(std::uint64_t q) : q_(q) {}
 
-    phasotron::Contract contract(const phasotron::SignalType& in) const override {
+    phasotron::Contract contract(const phasotron::SignalType& in, phasotron::Observation&) const override {
         phasotron::require_float(in, "downsample");
         phasotron::Contract contract;
         contract.out = in;
@@ -213,7 +226,7 @@ private:
 //! Square each sample and call the result detected: a stand-in for detect().
 class Square : public phasotron::Node {
 public:
-    phasotron::Contract contract(const phasotron::SignalType& in) const override {
+    phasotron::Contract contract(const phasotron::SignalType& in, phasotron::Observation&) const override {
         if (in.domain != phasotron::Domain::Baseband) {
             throw phasotron::TypeMismatch(phasotron::Domain::Baseband, in, "square");
         }
@@ -242,7 +255,7 @@ class Histogram : public phasotron::ReduceNode {
 public:
     Histogram(std::uint64_t nbin, std::uint64_t subint) : nbin_(nbin), subint_(subint) {}
 
-    phasotron::Contract contract(const phasotron::SignalType& in) const override {
+    phasotron::Contract contract(const phasotron::SignalType& in, phasotron::Observation&) const override {
         if (in.domain != phasotron::Domain::Detected) {
             throw phasotron::TypeMismatch(phasotron::Domain::Detected, in, "histogram");
         }

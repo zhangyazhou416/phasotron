@@ -61,8 +61,10 @@ class Node {
 public:
     virtual ~Node() = default;
 
-    //! Planning-time query. Must not touch data; throws TypeMismatch when the input type does not fit.
-    virtual Contract contract(const SignalType& in) const = 0;
+    //! Planning-time query. Must not touch data; throws TypeMismatch when the input type does not
+    //! fit. `meta` describes the input; a node that changes metadata rewrites it to describe its
+    //! output, and everything else is left as it is.
+    virtual Contract contract(const SignalType& in, Observation& meta) const = 0;
 
     //! Run-time step. `in` holds `lookback` samples of history ahead of its valid region;
     //! the node writes exactly the valid region of `out` and leaves its history alone.

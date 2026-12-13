@@ -22,6 +22,9 @@ public:
     //! Type of the produced signal. Its rate is 1 by definition of "source sample".
     virtual const SignalType& info() const = 0;
 
+    //! The observation the samples belong to.
+    virtual const Observation& observation() const = 0;
+
     virtual SourceCaps caps() const = 0;
 
     //! 0 when the length is not known ahead of time (streaming).

@@ -92,10 +92,23 @@ Signal input_window(Plan::Stage& stage) {
 Signal output_window(Plan::Stage& stage) {
     Signal signal;
     signal.type = stage.out_type;
+    signal.observation = &stage.out_observation;
     signal.data = stage.out_data.ref();
     signal.plane_stride = stage.span_capacity * static_cast<std::uint64_t>(stage.out_type.ndim);
     signal.weight_stride = stage.span_capacity;
     return signal;
+}
+
+//! Time at which the first valid output sample starts. Output j lines up with input j*q/p, and
+//! the whole output lags its input by the delay of the stage.
+Mjd output_epoch(const Signal& feed, const Plan::Stage& stage, std::uint64_t first_output) {
+    const Rational& ratio = stage.contract.ratio;
+    const std::uint64_t first_input = first_output * ratio.q / ratio.p;
+    const double seconds =
+        (static_cast<double>(first_input) - static_cast<double>(feed.window.begin)) /
+            feed.sample_rate_hz() -
+        stage.delay;
+    return feed.epoch.add_seconds(seconds);
 }
 
 //! Derive the output weights from the input weights, as the contract says.
@@ -146,6 +159,7 @@ void Runtime::run(Source& source) {
         }
         Signal head;
         head.type = source.info();
+        head.observation = &source.observation();
         const std::uint64_t count = total == 0 ? span : std::min(span, total - begin);
         if (!source.read(begin, count, head)) {
             break;
@@ -175,6 +189,8 @@ void Runtime::run_job(const Signal& head) {
         const std::int64_t history =
             static_cast<std::int64_t>(std::min(stage.contract.lookback, stage.consumed));
         Signal in = input_window(stage);
+        in.epoch = feed.epoch;
+        in.observation = feed.observation;
         if (!feed.weights.empty()) {
             in.weights = stage.in_weights.ref();
         }
@@ -199,6 +215,7 @@ void Runtime::run_job(const Signal& head) {
             in_span == 0 ? 0 : (in_span - 1) * ratio.p / ratio.q + 1;
         Signal out = output_window(stage);
         out.window = Window{stage.produced, stage.produced + out_span};
+        out.epoch = output_epoch(feed, stage, stage.produced);
         if (!in.weights.empty() && stage.contract.weights != WeightRule::Drop) {
             out.weights = stage.out_weights.ref();
         }

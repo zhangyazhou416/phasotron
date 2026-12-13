@@ -1,7 +1,10 @@
 #pragma once
 
 #include "phasotron/core/error.hpp"
+#include "phasotron/core/observation.hpp"
+#include "phasotron/core/time.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -107,6 +110,20 @@ struct BufferRef {
     bool empty() const noexcept { return data == nullptr; }
 };
 
+//! How the bytes of a Raw signal encode their samples, packed LSB-first in the time layout
+//! given by the signal type. A packing describes the one window it is attached to.
+struct RawPacking {
+    bool big_endian = false;              // Multi-byte values are stored most significant byte first.
+    bool is_signed = false;               // Values are signed integers.
+    double zero_offset = 0.0;             // Raw value at the zero level.
+    //! Digitizer scale and offset per row of samples, in the order of the rows (PSRFITS DAT_SCL
+    //! and DAT_OFFS). The row counts sum to the window; null when the format has none.
+    const std::uint64_t* row_counts = nullptr;
+    std::size_t rows = 0;
+    const float* scales = nullptr;        // npol * nchan values per row.
+    const float* offsets = nullptr;       // npol * nchan values per row.
+};
+
 //! One window of data handed to a node.
 //!
 //! Time-domain data is float32. `sample(i)` addresses time sample `i`, counted from the first
@@ -116,14 +133,34 @@ struct BufferRef {
 //!
 //! `history` slots precede the valid region in memory and `sample(i)` accepts i down to
 //! `-history`. Before the start of the stream those slots hold zeros with weight 0.
+//!
+//! `epoch` is the time at which the first valid sample starts, and `observation` describes the
+//! observation the samples belong to; `raw` says how to read the bytes of a Raw signal.
 struct Signal {
     SignalType type;
     Window window;
     std::uint64_t history = 0;
+    Mjd epoch;
+    const Observation* observation = nullptr;
+    const RawPacking* raw = nullptr;    // Raw signals only.
     BufferRef data;
     BufferRef weights;          // Empty when the signal carries no weights.
     std::uint64_t plane_stride = 0;
     std::uint64_t weight_stride = 0;
+
+    //! Samples per second on this signal: the rate of the observation scaled by `type.rate`.
+    double sample_rate_hz() const noexcept {
+        if (observation == nullptr) {
+            return 0.0;
+        }
+        return observation->rate_hz * static_cast<double>(type.rate.p) /
+               static_cast<double>(type.rate.q);
+    }
+
+    //! Time at which sample `i` starts, counted from the first valid sample.
+    Mjd time_of(std::int64_t i) const noexcept {
+        return epoch.add_seconds(static_cast<double>(i) / sample_rate_hz());
+    }
 
     float* sample(std::int64_t i, int chan = 0, int pol = 0) const noexcept {
         const std::uint64_t at = history + static_cast<std::uint64_t>(i);

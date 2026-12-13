@@ -7,6 +7,14 @@ target_link_libraries(test_log PRIVATE
 )
 add_test(NAME log_smoke COMMAND test_log)
 
+add_executable(test_time unit/test_time.cpp)
+target_include_directories(test_time PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
+target_link_libraries(test_time PRIVATE
+    phasotron::core
+    phasotron_warnings
+)
+add_test(NAME time_model COMMAND test_time)
+
 add_executable(test_flow unit/test_flow.cpp)
 target_include_directories(test_flow PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
 target_link_libraries(test_flow PRIVATE
