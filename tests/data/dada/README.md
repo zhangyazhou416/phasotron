@@ -61,3 +61,43 @@ dspsr -D 40 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A -a psrfits -O dsp
   are worked out as described above; dspsr's stream begins 16 us and 64 us into the file, where
   the first valid output is, so its sub-integration holds no invalid sample and weighs 1, where
   Phasotron's spans the whole file and weighs the valid share.
+
+## Split into channels
+
+What old dspsr makes of the file with its band split into eight channels, for the tests of the
+filterbank:
+
+```sh
+# its voltages before the detection, in the order of the FFT bins
+dspsr -F 8 -D 0 -L 1 -Lmin 0.01 -A -a psrfits -O ref baseband_2pol.dada -dump Detection   # writes pre_Detection.dump
+dspsr -F 8 -t-taper hanning -D 0 -L 1 -Lmin 0.01 -A -a psrfits -O ref baseband_2pol.dada -dump Detection
+dspsr -F 8 -D 0 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A -a psrfits -O dspsr_filterbank_8 baseband_2pol.dada
+dspsr -F 8 -t-taper hanning -D 0 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A -a psrfits -O dspsr_filterbank_8_hanning baseband_2pol.dada
+head -c $((4096 + 4 * 65530)) baseband_2pol.dada > cut.dada
+dspsr -F 8 -D 0 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A -a psrfits -O dspsr_filterbank_8_cut cut.dada
+```
+
+- `-F 8` divides the 1 MHz band into eight channels of 125 kHz and keeps one sample of eight: 65536
+  samples become 8192. Each is the FFT of its block of eight samples, divided by the square root of
+  eight, as Phasotron's filterbank makes it.
+- The dumps are a 4096-byte header followed by float32 `[time][channel][pol][re, im]`, with the
+  channels in the order of the FFT bins: channel k holds bin k. `dspsr_filterbank_8.f32` and
+  `dspsr_filterbank_8_hanning.f32` are the dumps without the header, keeping the first 64 samples,
+  every 64th from there, and the last 64: 254 in all.
+- dspsr's stream keeps the order of the FFT, and swaps the channels when the archive is written: its
+  archive channel j holds stream channel (j + 4) mod 8, and `DAT_FREQ` counts from the top edge of
+  the band, 1420.5, by -0.125 MHz a channel. Phasotron's filterbank turns out its channels in the
+  order of the band to begin with, so its channel (k + 4) mod 8 is compared with dump channel k, and
+  its `DAT_FREQ` is dspsr's to the bit.
+- The archives agree: the profiles to within one step of the 16 bits (5 of 2048 values, 2 with the
+  Hanning taper), the scales to within 4e-7, the length of the sub-integration exactly. dspsr's
+  voltages are the same size as Phasotron's here, and its stream begins where the file does, so
+  every channel weighs 1 in both.
+- `cut.dada` holds the first 65530 samples of the file, 8191 whole blocks and six samples of
+  another. dspsr's stream holds whole blocks only: its sub-integration lasts 0.065528 s and weighs
+  1. Phasotron's spans the cut as it is, 8192 samples of which the last is worth nothing, so its
+  sub-integration lasts the same 0.065528 s and weighs 8191/8192.
+- Not kept: what dspsr makes of `-F 8 -D 10`. Its fold shifts each channel by the dispersion between
+  the channels, which Phasotron's fold does not do yet, and this dspsr turns the dedispersion kernel
+  by half a channel after a filterbank (see `docs/DETAILED_DESIGN.md`, section 5.4), where
+  Phasotron keeps it in the order of the data.

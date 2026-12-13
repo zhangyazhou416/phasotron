@@ -3,9 +3,10 @@
 // The closed-form cases fold a stream of which every bin's mean can be written down beforehand,
 // so that every value of the archive can be too. The dspsr cases fold the two 8-bit search-mode
 // fixtures exactly as old dspsr folded them into tests/data/psrfits/dspsr_8bit_*.ar, the DADA
-// baseband fixture as it folded that into tests/data/dada/dspsr_baseband_2pol.ar, and two cuts
-// of that fixture with their dispersion taken out coherently, as it folded those into
-// dspsr_dedispersed_dm*.ar, and compare the archives value by value.
+// baseband fixture as it folded that into tests/data/dada/dspsr_baseband_2pol.ar, two cuts of that
+// fixture with their dispersion taken out coherently, as it folded those into
+// dspsr_dedispersed_dm*.ar, and that fixture split into eight channels, as it folded that into
+// dspsr_filterbank_8*.ar, and compare the archives value by value.
 
 #include "check.hpp"
 #include "series.hpp"
@@ -913,6 +914,105 @@ void test_dspsr_dedispersed() {
     check_dedispersed("40", 64512, 1024, 63616, 63680);
 }
 
+//! Split the DADA baseband fixture into eight channels and fold it, as dspsr did for its
+//! reference archive: dspsr -F 8 -D 0 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -A, with
+//! the taper when there is one, on the whole fixture or on a cut of its first `samples`. `suffix`
+//! tells the reference apart, and is added to the name of what is written here.
+void check_filterbank(const char* suffix, const char* taper, std::uint64_t samples = 65536) {
+    const std::string reference = kData + "dada/dspsr_filterbank_8" + suffix + ".ar";
+    const std::string path = (kDirectory / ("dspsr_filterbank_8" + std::string(suffix) + ".ar")).string();
+    std::string file = kData + "dada/baseband_2pol.dada";
+    if (samples != 65536) {
+        file = cut_of_fixture((kDirectory / ("cut" + std::string(suffix) + ".dada")).string(), samples);
+    }
+    DadaFileSource source(file);
+    Params bank{{"n", "8"}};
+    if (taper != nullptr) {
+        bank["taper"] = taper;
+    }
+    const std::unique_ptr<Plan> plan = fold_to(
+        source, Params{{"nbin", "64"}, {"period", "0.002048"}, {"epoch", "58000.125"}, {"subint", "1"}}, path,
+        Params{{"Lmin", "0.01"}}, {{"filterbank", bank}});
+    // The voltages are unpacked, split, detected and folded.
+    CHECK(plan->stages().size() == 5);
+    CHECK(plan->stages()[0].kind == "unpack" && plan->stages()[1].kind == "filterbank");
+    CHECK(plan->stages()[2].kind == "detect" && plan->stages()[2].auto_inserted);
+
+    Archive mine(path);
+    Archive theirs(reference);
+    CHECK(mine.go("SUBINT"));
+    CHECK(theirs.go("SUBINT"));
+    CHECK(mine.rows() == 1);
+    CHECK(theirs.rows() == 1);
+    CHECK(mine.text("POL_TYPE") == "AABBCRCI" && theirs.text("POL_TYPE") == "AABBCRCI");
+    CHECK(mine.integer("NPOL") == 4);
+    CHECK(mine.integer("NBIN") == 64);
+    CHECK(mine.integer("NCHAN") == 8);
+    CHECK(mine.real("CHAN_BW") == -0.125);
+    CHECK(mine.real("REFFREQ") == 1420.0 && theirs.real("REFFREQ") == 1420.0);
+    CHECK(mine.columns() == theirs.columns());
+
+    // Where the channels sit: from the top edge of the band, a channel width at a time, the same
+    // to the bit. dspsr's stream has the channels in the order of the FFT and swaps them here.
+    const std::vector<double> frequencies({1420.5, 1420.375, 1420.25, 1420.125, 1420.0, 1419.875, 1419.75, 1419.625});
+    CHECK(mine.doubles("DAT_FREQ") == frequencies);
+    CHECK(theirs.doubles("DAT_FREQ") == frequencies);
+
+    // The 32 profiles in 16 bits: the same, give or take one step where the rounding of two FFT
+    // libraries puts a sum on the other side of an edge.
+    const std::vector<short> here = mine.shorts("DATA");
+    const std::vector<short> there = theirs.shorts("DATA");
+    CHECK(here.size() == 2048u && there.size() == 2048u);
+    std::size_t apart = 0;
+    int furthest = 0;
+    for (std::size_t k = 0; k < here.size() && k < there.size(); ++k) {
+        const int steps = std::abs(static_cast<int>(here[k]) - static_cast<int>(there[k]));
+        apart += steps != 0 ? 1 : 0;
+        furthest = std::max(furthest, steps);
+    }
+    if (apart > 8 || furthest > 1) {
+        std::printf("   filterbank%s: %zu values differ, by up to %d steps\n", suffix, apart, furthest);
+    }
+    CHECK(furthest <= 1);
+    CHECK(apart <= 8);
+
+    // The scale and the offset undo those bits: each channel keeps the power of the input in its
+    // band in both programs, so they are the same up to that rounding.
+    const std::vector<float> scale = mine.floats("DAT_SCL");
+    const std::vector<float> offset = mine.floats("DAT_OFFS");
+    const std::vector<float> their_scale = theirs.floats("DAT_SCL");
+    const std::vector<float> their_offset = theirs.floats("DAT_OFFS");
+    CHECK(scale.size() == 32u && offset.size() == 32u && their_scale.size() == 32u && their_offset.size() == 32u);
+    for (std::size_t k = 0; k < scale.size() && k < their_scale.size(); ++k) {
+        CHECK(std::fabs(static_cast<double>(scale[k]) / their_scale[k] - 1.0) < 1e-5);
+        CHECK(std::fabs(static_cast<double>(offset[k]) - their_offset[k]) <= their_scale[k]);
+    }
+
+    // How long it took, and with what period: the same. A block is worth its eight samples, and
+    // the one at the end of a cut that does not fill is worth nothing: dspsr's stream holds whole
+    // blocks only and weighs the sub-integration 1, where Phasotron's spans the cut as it is.
+    const std::uint64_t blocks = samples / 8;
+    const std::uint64_t outputs = (samples + 7) / 8;
+    CHECK(differing(mine.doubles("TSUBINT"), theirs.doubles("TSUBINT")) == 0u);
+    CHECK(differing(mine.doubles("PERIOD"), theirs.doubles("PERIOD")) == 0u);
+    CHECK(mine.doubles("TSUBINT") == std::vector<double>({static_cast<double>(blocks * 8) / 1e6}));
+    const std::vector<float> weights = mine.floats("DAT_WTS");
+    CHECK(weights.size() == 8u);
+    for (const float weight : weights) {
+        CHECK(std::fabs(static_cast<double>(weight) - static_cast<double>(blocks) / static_cast<double>(outputs)) < 1e-6);
+    }
+    CHECK(theirs.floats("DAT_WTS") == std::vector<float>(8, 1.0f));
+}
+
+void test_dspsr_filterbank() {
+    testkit::section("write: the same archives dspsr makes of the baseband fixture, split into eight channels");
+    check_filterbank("", nullptr);
+    check_filterbank("_hanning", "hanning");
+    // The first 65530 samples: 8191 whole blocks and six samples of another, which nothing is
+    // made of. The sub-integration lasts the 8191 blocks, and weighs their share of its span.
+    check_filterbank("_cut", nullptr, 65530);
+}
+
 } // namespace
 
 int main() {
@@ -926,6 +1026,7 @@ int main() {
     test_dspsr();
     test_dspsr_dada();
     test_dspsr_dedispersed();
+    test_dspsr_filterbank();
     std::filesystem::remove_all(kDirectory);
     return testkit::report("write");
 }

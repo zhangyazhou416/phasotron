@@ -910,6 +910,30 @@ for each valid block:
 - 输出 `Observation`：`nchan/npol/ndim/rate/bandwidth/centre_frequency` 更新；`frequencies_mhz` 逐通道填。
 - CPU Engine 可并行到通道；CUDA 版本由 v2 `phasotron_backend_cuda` 实现。
 
+实现（`include/phasotron/ops/filterbank.hpp`、`src/ops/filterbank.cpp`）先做了 dspsr `-F N` 这一种：`freq_res` = 1、不带响应。
+
+- 几何：每个输入通道分成 `nfft = n/nchan_in` 个通道，信号每 `nfft` 个样本为一块，块的起点在流里固定。一块的 FFT 给出每个通道的
+  一个样本，所以 `ratio` = 1/nfft、`alignment` = nfft（窗口只能从 nfft 的倍数处开始）、`lookback` = 0，输出样本的时间戳取块的开头。
+  一个输出依赖它那一块的全部样本，权重是 `Recompute`：块完整地落在流里且样本都有效才有效，流末尾不满一块的样本不出输出
+  （dspsr 的流只有整块，是一样的）。
+- 通道次序：FFT 的第 b 个 bin 是高于输入通道中心 b/nfft 个循环每样本的频率，从 nfft/2 起为负。输出通道 s 取第
+  (s + ⌈nfft/2⌉) mod nfft 个 bin，于是通道沿频带排列，第 0 个在频带起始的边缘上；它的频率是
+  `c − ⌊nfft/2⌋·w/nfft + s·w/nfft`（c、w 是输入通道的中心和带符号的宽度），nfft 为偶数时即 `c − w/2 + s·w/nfft`。
+  `Observation::frequencies_mhz` 逐通道给出（第 0 个通道在边缘上，不是「均匀排列」的半个通道宽之内），`centre_frequency_mhz`
+  与 `bandwidth_mhz` 不变。dspsr 的流按 bin 的次序排通道，靠 `swap`/`nsub_swap` 记着这件事，`Archiver` 写档案时才换成
+  `get_unswapped_ichan` 的次序；Phasotron 直接按频率出，`DAT_FREQ` 与它的逐位相同。
+- 增益：每个样本是块的 FFT 除以 √nfft。dspsr 两个变换都不归一，把响应除以 √(nsamp_fft·freq_res)，`freq_res` = 1 时就是这个。
+- 窗（`taper`）：块的样本先乘窗再做 FFT，形状同 dspsr 的 `Apodization`（`Hanning` 用 double 算，`Welch`、`Bartlett` 用 float 算，
+  这里照做）；`none`、`top_hat` 是不乘。dspsr 的 `Tukey` 窗要卷积的 `impulse_pos/neg` 定过渡带，随卷积的窗一起实现。
+- 滤波器组之后再卷积（`-F N` 加 `-D`）时核的次序，为融合记一笔：一个 bin 一个通道的滤波器组，输出通道 k 的样本就是输入乘上
+  e^(−2πikn/nfft) 再每 nfft 个取一个，频谱以通道频率为中心，是双带的：它的第 j 个 FFT bin 对应偏离通道中心
+  j·chanwidth/nfft（从 nfft/2 起为负），`Dedispersion::build` 用的正是这个次序。这台机器上装的 dspsr 不是这样：
+  `Response::swap_as_needed` 对多通道、以 DC 为中心的输入先把核转 −nfft/2，再对双带输入把每个通道的两半交换，两步互相抵消，
+  核留在 `ipt·binwidth − chanwidth/2` 的次序（`dspsr -F 8 -D 10 -dump Detection` 与按这个次序卷积的模型相差 6e-5，
+  与按数据次序的相差 0.2–0.3）。差别是每个通道的两半各差半个通道内的展宽，小于一个样本。
+- 只收复数电压。每通道多于一个 bin 的 `freq_res`、把响应乘在同一块 FFT 上（`During`，§5.3 之后的融合规则）、Nyquist 输入、
+  `passband`、`zero_DM`、`deripple` 待实现。
+
 ### 5.5 InverseFilterbank
 
 - 输入：`nchan_in` 个通道；输出 `nchan_out`（通常 `nchan_out > nchan_in`，提高时间分辨率）。
@@ -1369,13 +1393,15 @@ class Runtime {
 
 **删除/限制**：`-a` 仅接受 PSRFITS；`-j/-J` 报错；`-Y` 接受并忽略；`--skz_config` 支持文档化子集。
 
-实现（`apps/psrfold.cpp`）：最薄的前端，只说「折叠，然后写出」，其余交给规划器，由它按输入补上缺的节点（PSRFITS search
-输入会被补上 `unpack`；DADA 基带文件再补上默认形态的 `detect`）。已实现 `-b`、`-c`、`-D`、`-E`、`-cepoch`、`-L`、`-Lepoch`、`-Lmin`、`-o`、`-O`、`--float32`、
-`--print-plan`、`-v`；`-L` 默认 60 s，`-Lmin` 默认 `-L` 的十分之一，与 dspsr 相同。`-cepoch` 与 `-Lepoch` 接受 MJD
-（`Mjd::parse` 按书写的数字读）或 `start`（数据的起点），同 dspsr 的拼法。`-D DM` 在折叠前放一个 `dedisperse(dm=DM)`，
-规划器补上解包和检测；`-D 0` 什么都不放；检测后的数据没有相位可去，报错并说明 `-K` 未实现。dspsr 对基带输入默认就做相干消色散，
-不带 `-D` 时报 DM unknown；Phasotron 只在给了 `-D` 时才做。用 `getopt_long_only`，
-`-cepoch`、`-Lepoch` 这类拼在一起的长选项照 dspsr 的拼写接受。其余选项随卷积族和 `--flow` 解析器来。
+实现（`apps/psrfold.cpp`）：最薄的前端，只说「分通道、消色散、折叠，然后写出」，其余交给规划器，由它按输入补上缺的节点（PSRFITS search
+输入会被补上 `unpack`；DADA 基带文件再补上默认形态的 `detect`）。已实现 `-b`、`-c`、`-D`、`-E`、`-F`、`-t-taper`、`-cepoch`、`-L`、`-Lepoch`、
+`-Lmin`、`-o`、`-O`、`--float32`、`--print-plan`、`-v`；`-L` 默认 60 s，`-Lmin` 默认 `-L` 的十分之一，与 dspsr 相同。`-cepoch` 与
+`-Lepoch` 接受 MJD（`Mjd::parse` 按书写的数字读）或 `start`（数据的起点），同 dspsr 的拼法。`-D DM` 在折叠前放一个
+`dedisperse(dm=DM)`，规划器补上解包和检测；`-D 0` 什么都不放；检测后的数据没有相位可去，报错并说明 `-K` 未实现。dspsr 对
+基带输入默认就做相干消色散，不带 `-D` 时报 DM unknown；Phasotron 只在给了 `-D` 时才做。`-F N` 在检测前放一个 `filterbank(n=N)`，
+同 dspsr 的默认（`After`）放在消色散之后；`-F N:B` 放在消色散之前；`-F N:D`（把响应乘在滤波器组的 FFT 里）和 `-F N:R`（频率
+分辨率）报「未实现」；`-t-taper NAME` 是它的 `taper`。检测后的数据没有电压可分，`-F` 报错。用 `getopt_long_only`，
+`-cepoch`、`-Lepoch`、`-t-taper` 这类拼在一起的长选项照 dspsr 的拼写接受。其余选项随卷积族和 `--flow` 解析器来。
 
 ### 9.2 `psrfil`
 

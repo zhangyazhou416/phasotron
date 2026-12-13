@@ -1,10 +1,10 @@
 #include "phasotron/ops/convolve.hpp"
 
 #include "internal/fft.hpp"
+#include "internal/sample_copy.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
 
 namespace phasotron {
@@ -50,29 +50,8 @@ std::uint64_t segments_back(std::uint64_t step, std::uint64_t after) {
     return back;
 }
 
-//! Copy `count` complex samples that lie `stride` floats apart onto `count` adjacent ones.
-void gather(const float* from, std::int64_t stride, float* to, std::int64_t count) {
-    if (stride == 2) {
-        std::memcpy(to, from, static_cast<std::size_t>(2 * count) * sizeof(float));
-        return;
-    }
-    for (std::int64_t i = 0; i < count; ++i, from += stride, to += 2) {
-        to[0] = from[0];
-        to[1] = from[1];
-    }
-}
-
-//! gather() the other way round.
-void scatter(const float* from, float* to, std::int64_t stride, std::int64_t count) {
-    if (stride == 2) {
-        std::memcpy(to, from, static_cast<std::size_t>(2 * count) * sizeof(float));
-        return;
-    }
-    for (std::int64_t i = 0; i < count; ++i, from += 2, to += stride) {
-        to[0] = from[0];
-        to[1] = from[1];
-    }
-}
+using detail::gather;
+using detail::scatter;
 
 //! Multiply the `nfft` complex values of `values` by those of `factors`, all interleaved floats.
 void multiply(float* values, const float* factors, std::uint64_t nfft) {

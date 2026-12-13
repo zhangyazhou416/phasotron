@@ -46,9 +46,12 @@ struct Observation {
     SignalState state = SignalState::Nyquist;
     Basis basis = Basis::Linear;
 
-    double centre_frequency_mhz = 0.0;    // Mean of the channel frequencies.
+    double centre_frequency_mhz = 0.0;    // Centre of the band: the mean of the channel frequencies
+                                          // while they are evenly spaced.
     double bandwidth_mhz = 0.0;           // Negative when the first channel is the highest.
-    std::vector<double> frequencies_mhz;  // One per channel; empty when they are evenly spaced.
+    std::vector<double> frequencies_mhz;  // One per channel; empty when they are evenly spaced, or
+                                          // when they do not sit symmetrically about the centre,
+                                          // as after a filterbank.
     double dispersion_measure = 0.0;      // pc / cm^3
     double rotation_measure = 0.0;        // rad / m^2
 

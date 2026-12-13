@@ -47,6 +47,7 @@ using phasotron::Observation;
 using phasotron::Params;
 using phasotron::Plan;
 using phasotron::Planner;
+using phasotron::Rational;
 using phasotron::RawOrder;
 using phasotron::RawPacking;
 using phasotron::Signal;
@@ -1013,7 +1014,7 @@ void test_registry() {
     testkit::section("registry: parameters");
     NodeRegistry nodes;
     phasotron::register_builtin_nodes(nodes);
-    CHECK(nodes.kinds() == std::vector<std::string>({"dedisperse", "detect", "fold", "unpack", "write"}));
+    CHECK(nodes.kinds() == std::vector<std::string>({"dedisperse", "detect", "filterbank", "fold", "unpack", "write"}));
 
     // dedisperse: the dispersion measure says how long the FFT has to be, and nfft can say instead.
     {
@@ -1035,6 +1036,29 @@ void test_registry() {
         const Contract given = nodes.create("dedisperse", Params{{"dm", "10"}, {"nfft", "512"}}, "dedisperse#1")
                                    ->contract(voltages, other);
         CHECK(given.lookback == 480 && std::fabs(given.delay - 464e-6) < 1e-15);
+    }
+
+    // filterbank: n channels where one came in, a sample left of every block of n, and every
+    // channel said to be where it sits in the band.
+    {
+        Observation baseband;
+        baseband.rate_hz = 1e6;
+        baseband.centre_frequency_mhz = 1420.0;
+        baseband.bandwidth_mhz = -1.0;
+        SignalType voltages;
+        voltages.domain = Domain::Baseband;
+        voltages.dtype = phasotron::DType::Float32;
+        voltages.nbit = 32;
+        voltages.npol = 2;
+        voltages.ndim = 2;
+        const Contract made =
+            nodes.create("filterbank", Params{{"n", "8"}, {"taper", "hanning"}}, "filterbank#1")->contract(voltages, baseband);
+        CHECK(made.lookback == 0 && made.alignment == 8);
+        CHECK(made.ratio == Rational{1, 8} && made.out.rate == Rational{1, 8});
+        CHECK(made.out.nchan == 8 && made.out.npol == 2 && made.out.ndim == 2);
+        CHECK(baseband.frequencies_mhz ==
+              std::vector<double>({1420.5, 1420.375, 1420.25, 1420.125, 1420.0, 1419.875, 1419.75, 1419.625}));
+        CHECK(baseband.centre_frequency_mhz == 1420.0 && baseband.bandwidth_mhz == -1.0);
     }
 
     PsrfitsSearchSource source(kData + "search_8bit_1pol.fits");

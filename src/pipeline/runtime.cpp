@@ -136,10 +136,14 @@ Signal stage_window(Plan::Stage& stage, const Signal& feed) {
     Signal in = input_window(stage);
     in.epoch = feed.epoch;
     in.observation = feed.observation;
-    // A stage that looks back weighs an input that carries no weights: its first outputs depend
-    // on the zeros before the start of the stream, and must not pass for valid.
-    const bool weighed = !feed.weights.empty() ||
-                         (lookback != 0 && stage.contract.weights != WeightRule::Drop);
+    // A stage that looks back, or one that weighs its outputs itself, gets an input that carries
+    // weights even where the feed has none: the first outputs of the former depend on the zeros
+    // before the start of the stream, and the latter has to say which outputs it could make of
+    // what there was; neither may let what is not valid pass for valid.
+    const bool weighed =
+        !feed.weights.empty() ||
+        ((lookback != 0 || stage.contract.weights == WeightRule::Recompute) &&
+         stage.contract.weights != WeightRule::Drop);
     if (weighed) {
         in.weights = stage.in_weights.ref();
     }

@@ -8,6 +8,7 @@
 
 #include "check.hpp"
 #include "series.hpp"
+#include "voltages.hpp"
 
 #include "phasotron/core/signal.hpp"
 #include "phasotron/io/dada_file.hpp"
@@ -60,221 +61,20 @@ using phasotron::TimeLayout;
 using phasotron::Window;
 using phasotron::io::DadaFileSource;
 using testkit::Series;
+using testkit::Complex;
+using testkit::Recorder;
+using testkit::Run;
+using testkit::Voltages;
+using testkit::input_of;
+using testkit::kPi;
+using testkit::kRate;
+using testkit::kStart;
+using testkit::thrown;
 
 using Complex = std::complex<double>;
 
 const std::string kData = PHASOTRON_TEST_DATA "/";
 
-constexpr double kPi = 3.14159265358979323846;
-
-//! The start of the DADA fixture: 10800 s into MJD 58000, a whole second.
-const Mjd kStart(58000, 10800, 0.0);
-constexpr double kRate = 1e6;
-
-//! The message of the Error thrown by `action`, or empty when it does not throw.
-template <typename Action>
-std::string thrown(Action action, ErrorCode* code = nullptr) {
-    try {
-        action();
-    } catch (const Error& error) {
-        if (code != nullptr) {
-            *code = error.code();
-        }
-        return error.what();
-    }
-    return {};
-}
-
-//! Deterministic noise in [-1, 1), different for every sample, channel, polarization and part.
-float noise(std::uint64_t sample, int chan, int pol, int part) {
-    std::uint64_t state = sample * 0x9E3779B97F4A7C15ULL;
-    state ^= static_cast<std::uint64_t>(chan + 1) * 0xC2B2AE3D27D4EB4FULL;
-    state ^= static_cast<std::uint64_t>(pol + 1) * 0x165667B19E3779F9ULL;
-    state ^= static_cast<std::uint64_t>(part + 1) * 0x27D4EB2F165667C5ULL;
-    state *= 0xD6E8FEB86659FD93ULL;
-    state ^= state >> 32;
-    return static_cast<float>(static_cast<double>(state >> 40) / 1099511627776.0 * 2.0 - 1.0);
-}
-
-//! Complex voltages of `nchan` channels and `npol` polarizations at 1 MHz: noise, so that every
-//! sample can be written down again. The band is 1 MHz wide with its first channel the highest in
-//! frequency, as in the DADA fixture. The samples in `invalid` get weight 0.
-class Voltages : public phasotron::Source {
-public:
-    Voltages(TimeLayout layout, int nchan, int npol, std::uint64_t count, std::vector<std::uint64_t> invalid = {})
-        : type_(make_type(layout, nchan, npol)), count_(count) {
-        observation_.rate_hz = kRate;
-        observation_.start_time = kStart;
-        observation_.state = SignalState::Analytic;
-        observation_.centre_frequency_mhz = 1420.0;
-        observation_.bandwidth_mhz = -1.0;
-        const std::uint64_t frame = type_.planes() * 2;
-        data_.resize(static_cast<std::size_t>(count * frame));
-        for (std::uint64_t i = 0; i < count; ++i) {
-            for (int pol = 0; pol < npol; ++pol) {
-                for (int chan = 0; chan < nchan; ++chan) {
-                    for (int part = 0; part < 2; ++part) {
-                        data_[static_cast<std::size_t>(index(i, chan, pol, part))] = noise(i, chan, pol, part);
-                    }
-                }
-            }
-        }
-        weights_.assign(static_cast<std::size_t>(count * type_.planes()), 1);
-        for (const std::uint64_t sample : invalid) {
-            for (int pol = 0; pol < npol; ++pol) {
-                for (int chan = 0; chan < nchan; ++chan) {
-                    weights_[static_cast<std::size_t>(plane(sample, chan, pol))] = 0;
-                }
-            }
-        }
-    }
-
-    const SignalType& info() const override { return type_; }
-    const Observation& observation() const override { return observation_; }
-    phasotron::SourceCaps caps() const override { return phasotron::SourceCaps{true, false, 1}; }
-    std::uint64_t total_samples() const override { return count_; }
-
-    bool read(std::uint64_t sample, std::uint64_t count, Signal& out) override {
-        if (sample >= count_) {
-            return false;
-        }
-        count = std::min(count, count_ - sample);
-        const std::uint64_t frame = type_.planes() * 2;
-        out.type = type_;
-        out.observation = &observation_;
-        out.window = Window{sample, sample + count};
-        out.epoch = kStart.add_seconds(static_cast<double>(sample) / kRate);
-        if (type_.layout == TimeLayout::FPT) {
-            // Planes are stored back to back, so one base offset addresses every plane at once.
-            out.data = BufferRef{data_.data() + static_cast<std::size_t>(2 * sample),
-                                 static_cast<std::size_t>(count * frame) * sizeof(float), Space::Host};
-            out.plane_stride = 2 * count_;
-        } else {
-            out.data = BufferRef{data_.data() + static_cast<std::size_t>(sample * frame),
-                                 static_cast<std::size_t>(count * frame) * sizeof(float), Space::Host};
-        }
-        out.weights = BufferRef{weights_.data() + static_cast<std::size_t>(sample),
-                                static_cast<std::size_t>(count * type_.planes()) * sizeof(std::uint16_t),
-                                Space::Host};
-        out.weight_stride = count_;
-        return true;
-    }
-
-    std::uint64_t count() const { return count_; }
-    int nchan() const { return type_.nchan; }
-    int npol() const { return type_.npol; }
-
-    //! Sample `i` of one channel and polarization, as it was generated.
-    Complex value(std::uint64_t i, int chan, int pol) const {
-        return Complex(noise(i, chan, pol, 0), noise(i, chan, pol, 1));
-    }
-
-    //! Whether sample `i` is valid in every plane.
-    bool valid(std::uint64_t i) const {
-        for (int pol = 0; pol < type_.npol; ++pol) {
-            for (int chan = 0; chan < type_.nchan; ++chan) {
-                if (weights_[static_cast<std::size_t>(plane(i, chan, pol))] == 0) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-private:
-    static SignalType make_type(TimeLayout layout, int nchan, int npol) {
-        SignalType type;
-        type.domain = phasotron::Domain::Baseband;
-        type.dtype = phasotron::DType::Float32;
-        type.layout = layout;
-        type.nbit = 32;
-        type.nchan = nchan;
-        type.npol = npol;
-        type.ndim = 2;
-        return type;
-    }
-
-    //! Where a part of a sample is stored, which follows the time layout.
-    std::uint64_t index(std::uint64_t i, int chan, int pol, int part) const {
-        const std::uint64_t uchan = static_cast<std::uint64_t>(chan);
-        const std::uint64_t upol = static_cast<std::uint64_t>(pol);
-        const std::uint64_t nchan_u = static_cast<std::uint64_t>(type_.nchan);
-        if (type_.layout == TimeLayout::FPT) {
-            return 2 * plane(i, chan, pol) + static_cast<std::uint64_t>(part);
-        }
-        return 2 * ((i * nchan_u + uchan) * static_cast<std::uint64_t>(type_.npol) + upol) +
-               static_cast<std::uint64_t>(part);
-    }
-
-    //! Where the weight of a sample is stored; weights are always stored plane by plane.
-    std::uint64_t plane(std::uint64_t i, int chan, int pol) const {
-        return (static_cast<std::uint64_t>(pol) * static_cast<std::uint64_t>(type_.nchan) +
-                static_cast<std::uint64_t>(chan)) *
-                   count_ +
-               i;
-    }
-
-    SignalType type_;
-    Observation observation_;
-    std::uint64_t count_;
-    std::vector<float> data_;
-    std::vector<std::uint16_t> weights_;
-};
-
-//! Keeps what reaches the end of a flow: every sample with its weight, and when the first window
-//! started.
-class Recorder : public Node {
-public:
-    Contract contract(const SignalType& in, Observation&) const override {
-        Contract contract;
-        contract.out = in;
-        return contract;
-    }
-
-    void process(const Signal& in, Signal&) override {
-        if (data_.empty()) {
-            type_ = in.type;
-            data_.resize(static_cast<std::size_t>(in.type.planes()));
-            weights_.resize(static_cast<std::size_t>(in.type.planes()));
-            first_epoch_ = in.epoch;
-        }
-        for (int pol = 0; pol < in.type.npol; ++pol) {
-            for (int chan = 0; chan < in.type.nchan; ++chan) {
-                std::vector<float>& data = data_[plane(chan, pol)];
-                std::vector<std::uint16_t>& weights = weights_[plane(chan, pol)];
-                for (std::uint64_t j = 0; j < in.window.size(); ++j) {
-                    const float* value = in.sample(static_cast<std::int64_t>(j), chan, pol);
-                    for (int part = 0; part < type_.ndim; ++part) {
-                        data.push_back(value[part]);
-                    }
-                    weights.push_back(in.weights.empty() ? 1 : *in.weight(static_cast<std::int64_t>(j), chan, pol));
-                }
-            }
-        }
-    }
-
-    Complex sample(std::uint64_t i, int chan, int pol) const {
-        const std::vector<float>& data = data_[plane(chan, pol)];
-        return Complex(data[2 * i], data[2 * i + 1]);
-    }
-    std::uint16_t weight(std::uint64_t i, int chan, int pol) const { return weights_[plane(chan, pol)][i]; }
-    const std::vector<std::uint16_t>& weights(int chan, int pol) const { return weights_[plane(chan, pol)]; }
-    std::uint64_t count() const { return data_[0].size() / 2; }
-    int nchan() const { return type_.nchan; }
-    int npol() const { return type_.npol; }
-    Mjd first_epoch() const { return first_epoch_; }
-    const std::vector<float>& raw(int chan, int pol) const { return data_[plane(chan, pol)]; }
-
-private:
-    std::size_t plane(int chan, int pol) const {
-        return static_cast<std::size_t>(pol * type_.nchan + chan);
-    }
-
-    SignalType type_;
-    std::vector<std::vector<float>> data_;
-    std::vector<std::vector<std::uint16_t>> weights_;
-    Mjd first_epoch_;
-};
 
 //! A response given by its impulse response: an FFT of `nfft` samples, and taps that reach
 //! `before` samples into the past and `after` into the future. `nfft` 0 leaves the length to the
@@ -338,19 +138,6 @@ std::vector<std::vector<Complex>> direct(const std::vector<std::vector<Complex>>
     return out;
 }
 
-std::vector<std::vector<Complex>> input_of(const Voltages& source) {
-    std::vector<std::vector<Complex>> input(static_cast<std::size_t>(source.nchan() * source.npol()),
-                                            std::vector<Complex>(source.count()));
-    for (int pol = 0; pol < source.npol(); ++pol) {
-        for (int chan = 0; chan < source.nchan(); ++chan) {
-            std::vector<Complex>& plane = input[static_cast<std::size_t>(pol * source.nchan() + chan)];
-            for (std::uint64_t i = 0; i < source.count(); ++i) {
-                plane[i] = source.value(i, chan, pol);
-            }
-        }
-    }
-    return input;
-}
 
 //! Whether output `j` of a convolution is valid: the whole segment of its block lies in the
 //! stream, and every sample of it is valid, as `input_valid` says of the input.
@@ -372,11 +159,6 @@ bool output_valid(std::uint64_t j, std::uint64_t nfft, std::uint64_t step, std::
     return true;
 }
 
-//! A flow run: the plan, and what its last node recorded. The plan owns the recorder.
-struct Run {
-    std::unique_ptr<Plan> plan;
-    Recorder* recorder = nullptr;
-};
 
 //! Run `stages` convolutions with `response`, `stages` times `nfft`, over `source`, and record
 //! what comes out.
@@ -404,42 +186,6 @@ Run convolve(phasotron::Source& source, const std::shared_ptr<const Response>& r
     return run;
 }
 
-//! The largest error of the recorded samples from `want`, counted `lag` samples back, over the
-//! valid outputs; and how many of those were checked.
-std::pair<double, std::uint64_t> worst(const Run& run, const std::vector<std::vector<Complex>>& want, int nchan,
-                                       std::int64_t lag, const std::vector<char>& valid) {
-    double error = 0.0;
-    std::uint64_t checked = 0;
-    for (std::size_t plane = 0; plane < want.size(); ++plane) {
-        const int chan = static_cast<int>(plane) % nchan;
-        const int pol = static_cast<int>(plane) / nchan;
-        for (std::uint64_t j = 0; j < valid.size(); ++j) {
-            if (!valid[j]) {
-                continue;
-            }
-            error = std::max(error, std::abs(run.recorder->sample(j, chan, pol) -
-                                             want[plane][static_cast<std::size_t>(static_cast<std::int64_t>(j) - lag)]));
-            ++checked;
-        }
-    }
-    return std::make_pair(error, checked);
-}
-
-//! Every recorded sample carries the weight that `valid` says.
-bool weights_are(const Run& run, const std::vector<char>& valid) {
-    for (int pol = 0; pol < run.recorder->npol(); ++pol) {
-        for (int chan = 0; chan < run.recorder->nchan(); ++chan) {
-            const std::vector<std::uint16_t>& weights = run.recorder->weights(chan, pol);
-            for (std::uint64_t j = 0; j < valid.size(); ++j) {
-                if (weights[j] != (valid[j] ? 1 : 0)) {
-                    return false;
-                }
-            }
-        }
-    }
-    return true;
-}
-
 //! Check one run of a convolution of `taps` against the direct one, and say what was off.
 void check_convolution(const Run& run, const Voltages& source, const Taps& taps,
                        const std::vector<std::vector<Complex>>& want, const char* what) {
@@ -461,7 +207,7 @@ void check_convolution(const Run& run, const Voltages& source, const Taps& taps,
             scale = std::max(scale, std::abs(value));
         }
     }
-    const std::pair<double, std::uint64_t> got = worst(run, want, source.nchan(), lag, valid);
+    const std::pair<double, std::uint64_t> got = run.recorder->worst(want, source.nchan(), lag, valid);
     if (got.first > 1e-5 * scale || got.second != valid_count * want.size()) {
         std::printf("   %s: error %g of %g over %llu of %llu samples\n", what, got.first, scale,
                     static_cast<unsigned long long>(got.second),
@@ -469,7 +215,7 @@ void check_convolution(const Run& run, const Voltages& source, const Taps& taps,
     }
     CHECK(got.second == valid_count * want.size());
     CHECK(got.first <= 1e-5 * scale);
-    CHECK(weights_are(run, valid));
+    CHECK(run.recorder->weights_are(valid));
     // The stream comes out lagging by as much as the convolution delays it.
     const double lag_seconds = static_cast<double>(lag) / kRate;
     CHECK(std::fabs((run.recorder->first_epoch() - kStart).in_seconds() + lag_seconds) < 1e-12);
@@ -572,9 +318,9 @@ void test_two_in_a_row() {
     CHECK(valid_once[335] == 1 && valid_once[336] == 0 && valid_once[391] == 0 && valid_once[392] == 1);
     CHECK(valid_twice[111] == 0 && valid_twice[112] == 1);
     CHECK(valid_twice[335] == 1 && valid_twice[336] == 0 && valid_twice[447] == 0 && valid_twice[448] == 1);
-    const std::pair<double, std::uint64_t> got = worst(run, twice, 2, 2 * 53, valid_twice);
+    const std::pair<double, std::uint64_t> got = run.recorder->worst(twice, 2, 2 * 53, valid_twice);
     CHECK(got.first <= 1e-5);
-    CHECK(weights_are(run, valid_twice));
+    CHECK(run.recorder->weights_are(valid_twice));
     CHECK(std::fabs((run.recorder->first_epoch() - kStart).in_seconds() + 106.0 / kRate) < 1e-12);
 }
 

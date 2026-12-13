@@ -5,6 +5,7 @@ set(PHASOTRON_OPS_SOURCES
     convolve.cpp
     detect.cpp
     fft.cpp
+    filterbank.cpp
     fold.cpp
     registry.cpp
     response.cpp

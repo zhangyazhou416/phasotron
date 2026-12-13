@@ -1,10 +1,10 @@
 // psrfold: fold search-mode data into a PSRFITS archive, the way dspsr does.
 //
-//   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] [-D DM] -o ARCHIVE [options] FILE
+//   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] [-D DM] [-F N] -o ARCHIVE [options] FILE
 //
-// The smallest front end there is: it says "dedisperse, fold, then write" and leaves the rest to
-// the planner, which puts in whatever the input needs first, such as unpacking it, and detecting
-// it when it holds voltages. FILE is PSRFITS search-mode data or a DADA file.
+// The smallest front end there is: it says "split into channels, dedisperse, fold, then write" and
+// leaves the rest to the planner, which puts in whatever the input needs first, such as unpacking
+// it, and detecting it when it holds voltages. FILE is PSRFITS search-mode data or a DADA file.
 
 #include "phasotron/io/file_source.hpp"
 #include "phasotron/ops/registry.hpp"
@@ -32,7 +32,7 @@ using phasotron::Source;
 
 void usage(const char* name) {
     std::fprintf(stderr,
-                 "usage: %s -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] -o ARCHIVE [options] FILE\n"
+                 "usage: %s -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] [-D DM] [-F N] -o ARCHIVE [options] FILE\n"
                  "\n"
                  "Fold search-mode PSRFITS data or a DADA file into a PSRFITS archive.\n"
                  "\n"
@@ -41,6 +41,10 @@ void usage(const char* name) {
                  "  -D DM           coherently dedisperse voltages with this dispersion measure, in\n"
                  "                  pc/cm^3, before they are detected; 0 for none, as with dspsr's -D\n"
                  "  -E FILE         fold with a polyco file instead of a period\n"
+                 "  -F N[:B]         split each channel into N channels with an FFT before the detection;\n"
+                 "                  :B puts the dedispersion before it, as with dspsr's -F (its :D is not\n"
+                 "                  made yet)\n"
+                 "  -t-taper NAME   window each block of that FFT: hanning, welch, bartlett, top_hat\n"
                  "  -cepoch EPOCH    time of phase zero, an MJD or the start of the data (start);\n"
                  "                  MJD 0 unless given, as with dspsr's -c alone\n"
                  "  -L SECONDS      length of a sub-integration; 60 as with dspsr\n"
@@ -75,6 +79,8 @@ int main(int argc, char** argv) {
     std::string period;
     std::string polyco;
     std::string dispersion;
+    std::string filterbank;
+    std::string taper;
     std::string reference_epoch;
     std::string subint;
     std::string subint_epoch;
@@ -85,20 +91,22 @@ int main(int argc, char** argv) {
     bool print_plan = false;
     bool verbose = false;
 
-    // getopt_long_only takes "-Lepoch 58000" and "-cepoch 58000" for the long options they are,
-    // and "-L 10" and "-c 0.1" for the short ones.
+    // getopt_long_only takes "-Lepoch 58000", "-cepoch 58000" and "-t-taper hanning" for the long
+    // options they are, and "-L 10", "-c 0.1" and "-F 512" for the short ones.
     const option options[] = {
         {"Lepoch", required_argument, nullptr, 1003}, {"cepoch", required_argument, nullptr, 1004},
         {"float32", no_argument, nullptr, 1000},      {"Lmin", required_argument, nullptr, 1001},
-        {"print-plan", no_argument, nullptr, 1002},   {nullptr, 0, nullptr, 0},
+        {"print-plan", no_argument, nullptr, 1002},   {"t-taper", required_argument, nullptr, 1005},
+        {nullptr, 0, nullptr, 0},
     };
     int taken = 0;
-    while ((taken = getopt_long_only(argc, argv, "b:c:D:E:L:o:Ohv", options, nullptr)) != -1) {
+    while ((taken = getopt_long_only(argc, argv, "b:c:D:E:F:L:o:Ohv", options, nullptr)) != -1) {
         switch (taken) {
             case 'b': bins = optarg; break;
             case 'c': period = optarg; break;
             case 'D': dispersion = optarg; break;
             case 'E': polyco = optarg; break;
+            case 'F': filterbank = optarg; break;
             case 'L': subint = optarg; break;
             case 'o': output = optarg; break;
             case 'O': overwrite = true; break;
@@ -108,6 +116,7 @@ int main(int argc, char** argv) {
             case 1002: print_plan = true; break;
             case 1003: subint_epoch = optarg; break;
             case 1004: reference_epoch = optarg; break;
+            case 1005: taper = optarg; break;
             case 'h': usage(argv[0]); return 0;
             default: usage(argv[0]); return 2;
         }
@@ -139,6 +148,44 @@ int main(int argc, char** argv) {
                             "-D needs voltages to dedisperse, but the file holds detected samples; the incoherent "
                             "dedispersion of dspsr's -K is not implemented yet");
             }
+        }
+
+        // dspsr's -F: the number of channels, then optionally where the dedispersion goes.
+        std::string channels;
+        bool dedisperse_first = false;
+        if (!filterbank.empty()) {
+            const std::size_t colon = filterbank.find(':');
+            channels = filterbank.substr(0, colon);
+            const std::string where = colon == std::string::npos ? "" : filterbank.substr(colon + 1);
+            if (channels.empty() || channels.find_first_not_of("0123456789") != std::string::npos) {
+                throw Error(phasotron::ErrorCode::InvalidArgument,
+                            "-F needs a number of channels, such as 512 or 512:D, got '" + filterbank + "'");
+            }
+            if (phasotron::is_detected(source->observation().state)) {
+                throw Error(phasotron::ErrorCode::InvalidArgument,
+                            "-F needs voltages to split into channels, but the file holds detected samples");
+            }
+            if (where == "D" || where == "d") {
+                if (dm != 0.0) {
+                    throw Error(phasotron::ErrorCode::NotImplemented,
+                                "-F N:D dedisperses inside the filterbank, which is not implemented yet; -F N puts "
+                                "the dedispersion after it");
+                }
+            } else if (where == "B" || where == "b") {
+                dedisperse_first = true;
+            } else if (!where.empty() && where.find_first_not_of("0123456789") == std::string::npos) {
+                throw Error(phasotron::ErrorCode::NotImplemented,
+                            "-F with a frequency resolution (" + where + ") is not implemented yet; -F N gives one "
+                            "FFT bin to a channel");
+            } else if (!where.empty()) {
+                throw Error(phasotron::ErrorCode::InvalidArgument,
+                            "-F takes a number of channels, with :D or :B after it, such as 512 or 512:D, got '" +
+                                filterbank + "'");
+            }
+        }
+        if (!taper.empty() && filterbank.empty()) {
+            throw Error(phasotron::ErrorCode::InvalidArgument,
+                        "-t-taper goes with -F; the taper of a convolution is not implemented yet");
         }
 
         Params fold{{"nbin", bins}, {"subint", subint.empty() ? "60" : subint}};
@@ -173,7 +220,19 @@ int main(int argc, char** argv) {
         const double length = std::stod(fold.at("subint"), &used);
         write["Lmin"] = minimum.empty() ? std::to_string(0.1 * length) : minimum;
         Flow flow;
-        if (dm != 0.0) {
+        // After the filterbank, where dspsr puts it unless told otherwise: a short convolution on
+        // each channel instead of a long one on the whole band.
+        if (dm != 0.0 && dedisperse_first) {
+            flow.add("dedisperse", Params{{"dm", dispersion}});
+        }
+        if (!channels.empty()) {
+            Params params{{"n", channels}};
+            if (!taper.empty()) {
+                params["taper"] = taper;
+            }
+            flow.add("filterbank", params);
+        }
+        if (dm != 0.0 && !dedisperse_first) {
             flow.add("dedisperse", Params{{"dm", dispersion}});
         }
         flow.add("fold", fold);

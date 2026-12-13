@@ -23,7 +23,7 @@
 
 ```bash
 cmake --preset debug && cmake --build --preset debug -j
-ctest --preset debug        # 11 个：log_smoke、time_model、predict、fft、convolve、dada、psrfits_search、nodes、fold、write、flow_model
+ctest --preset debug        # 12 个：log_smoke、time_model、predict、fft、convolve、filterbank、dada、psrfits_search、nodes、fold、write、flow_model
 ```
 
 预设：`debug`、`release`、`asan`（ASan + UBSan）。依赖 CMake ≥ 3.18、C++17 编译器与 CFITSIO（PSRFITS 读写）。
@@ -44,6 +44,11 @@ PSRCHIVE 的 `vap`、`pam`、`pdv` 都能直接读。DADA 基带文件（如 jue
 电压可以相干消色散：`psrfold -D 10 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -o out.ar baseband.dada`
 在折叠前放一个 `dedisperse(dm=10)`。它切出的 FFT 段与 dspsr 的相同，消色散后的电压逐样本一致（相对偏差 3e-7），
 折叠出的档案与 `dspsr -D 10` 的只差两个 FFT 库的舍入；dspsr 的电压大了 √nfft 倍，Phasotron 保持单位增益，见 `docs/DETAILED_DESIGN.md` §5.3。
+
+频带可以分成通道：`psrfold -F 8 -b 64 -c 0.002048 -cepoch start -L 1 -Lmin 0.01 -o out.ar baseband.dada`
+在检测前放一个 `filterbank(n=8)`，同 dspsr 的默认放在消色散之后（`-F N:B` 放在之前，`-t-taper` 加窗）。
+每 8 个样本的 FFT 给出 8 个通道各一个样本，通道按频率沿频带排列，正是 dspsr 档案里的次序：分出的电压与 `dspsr -F 8` 的相差不超过 1e-7，
+折叠出的档案同样只差舍入（`tests/data/dada`）。`-F` 与 `-D` 同用时档案还没有对标：dspsr 的折叠会按通道补上色散相位，这部分待实现。
 
 ## 处理流程模型
 
@@ -98,7 +103,7 @@ PHASOTRON_THROW(UnsupportedFormat, "unknown format: {}", path);
 - 日志只写 `stderr`；`PHASOTRON_THROW` 记录一次并抛出同一消息的 `phasotron::Error`。
 
 > 当前进度：最小闭环已打通并通过测试——日志/错误基础设施、`MJD`/`Observation`、相位预测层、PSRFITS search 读取、
-> `unpack`/`detect`/`fold`/`write` 节点、`psrfold`、DADA 基带文件读取、FFT 与相干消色散（`convolve`、`dedisperse`）；
-> 折叠、写出和消色散的结果都已和 dspsr 逐值对比。
-> 下一步（`docs/PROCESSING_FLOW.md` §12）：滤波器组（`filterbank`）与融合规则、dspsr 兼容前端与 `--flow` 解析器、
-> 作业池（`--threads`）、读 DADA 环形缓冲的 `RingSource`（jue 写入的环）、CUDA 后端。
+> `unpack`/`detect`/`fold`/`write` 节点、`psrfold`、DADA 基带文件读取、FFT、相干消色散（`convolve`、`dedisperse`）与滤波器组（`filterbank`）；
+> 折叠、写出、消色散和分通道的结果都已和 dspsr 逐值对比。
+> 下一步（`docs/PROCESSING_FLOW.md` §12）：卷积与滤波器组的融合规则（`-F N:D`）、折叠时的通道间色散相位，然后是 dspsr 兼容前端与
+> `--flow` 解析器、作业池（`--threads`）、读 DADA 环形缓冲的 `RingSource`（jue 写入的环）、CUDA 后端。

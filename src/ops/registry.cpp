@@ -2,6 +2,7 @@
 
 #include "phasotron/ops/convolve.hpp"
 #include "phasotron/ops/detect.hpp"
+#include "phasotron/ops/filterbank.hpp"
 #include "phasotron/ops/fold.hpp"
 #include "phasotron/ops/response.hpp"
 #include "phasotron/ops/unpack.hpp"
@@ -9,6 +10,7 @@
 #include "phasotron/predict/polyco.hpp"
 
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -61,6 +63,16 @@ void register_builtin_nodes(NodeRegistry& registry) {
         }
         const std::uint64_t nfft = params.count("nfft") != 0 ? require_uint(params, "nfft", id) : 0;
         return std::unique_ptr<Node>(new Convolve({std::make_shared<const Dedispersion>(dm)}, nfft, id));
+    });
+    // The filterbank of dspsr -F: each channel split into channels of one FFT bin each.
+    registry.add("filterbank", [](const Params& params, const std::string& id) {
+        const std::uint64_t nchan = require_uint(params, "n", id);
+        if (nchan > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+            throw Error(ErrorCode::InvalidArgument,
+                        id + ": n=" + std::to_string(nchan) + " is more channels than there can be");
+        }
+        return std::unique_ptr<Node>(
+            new Filterbank(static_cast<int>(nchan), option(params, "taper", "none"), id));
     });
     registry.add("fold", [](const Params& params, const std::string& id) {
         Fold::Schedule schedule;

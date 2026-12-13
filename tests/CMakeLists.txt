@@ -44,6 +44,18 @@ target_link_libraries(test_convolve PRIVATE
 )
 add_test(NAME convolve COMMAND test_convolve)
 
+add_executable(test_filterbank unit/test_filterbank.cpp)
+target_include_directories(test_filterbank PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit ${CFITSIO_INCLUDE_DIR})
+target_compile_definitions(test_filterbank PRIVATE
+    PHASOTRON_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/data"
+)
+target_link_libraries(test_filterbank PRIVATE
+    phasotron::pipeline
+    phasotron_warnings
+    ${CFITSIO_LIBRARY}
+)
+add_test(NAME filterbank COMMAND test_filterbank)
+
 add_executable(test_dada unit/test_dada.cpp)
 target_include_directories(test_dada PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit ${CFITSIO_INCLUDE_DIR})
 target_link_libraries(test_dada PRIVATE
