@@ -915,31 +915,34 @@ SpectralKurtosis (SK estimator) → SKDetector (阈值/despeckle)
 ```cpp
 namespace phasotron {
 
-struct Phase {
-  int64_t turns = 0;
-  double  frac  = 0.0;   // [0,1)
-  double  fracturns() const { return frac; }
-  Phase& operator+=(...);
-};
+//! 脉冲相位：整数圈 + 小数圈，小数圈不因圈数大而丢精度（与 PSRCHIVE `Pulsar::Phase` 相同）。
+struct Phase { std::int64_t turns; double frac; ... };
 
 class PhasePredictor {
  public:
   virtual ~PhasePredictor() = default;
-  virtual Phase  phase(const Mjd& epoch, double freq_mhz) const = 0;
-  virtual double frequency_hz(const Mjd& epoch, double freq_mhz) const = 0;
+  virtual Phase       phase(const Mjd& epoch) const = 0;           // 绝对相位（圈）
+  virtual long double frequency(const Mjd& epoch) const = 0;       // 瞬时自转频率（Hz）
+  virtual bool        covers(const Mjd& epoch) const = 0;          // 覆盖该时刻；不覆盖时 phase()/frequency() 抛 OutOfRange
+  virtual Mjd         iphase(const Phase& p) const = 0;            // 相位 p 对应的时刻（自转单调，唯一）
+  virtual std::string format() const = 0;                          // "polyco"
+};
 
-  // 该预测器是否覆盖该时刻/频率；不覆盖时 Fold 应报错，而不是外推
-  virtual bool covers(const Mjd& epoch, double freq_mhz) const = 0;
-
-  // 用于 PSRFITS 透传
-  virtual std::string_view raw_text() const = 0;
-  virtual std::string_view format_name() const = 0; // "POLYCO" / "T2PREDICT"
+//! fold 使用的相位模型：恒定周期，或预测器。三个函数与 dspsr 的 `Fold::get_phi`、
+//! `Fold::get_pfold`、`PhaseSeries::get_mid_time(phased)` 一一对应、算术相同。
+class PhaseModel {
+ public:
+  static PhaseModel fixed_period(double seconds, Mjd epoch = Mjd(), double reference_phase = 0.0);
+  static PhaseModel from_predictor(std::shared_ptr<const PhasePredictor>, double reference_phase = 0.0);
+  double phi(const Mjd&) const;             // 相对 bin 0 起点的相位（圈），不折回 [0,1)
+  double period(const Mjd&) const;          // 秒
+  Mjd   align_to_bin_zero(const Mjd&) const;
 };
 
 } // namespace phasotron
 ```
 
-`phase()` 返回 **绝对相位（turns）**，折叠时再减 `reference_phase` 并取小数；`frequency_hz()` 为瞬时自转频率。
+`phase()` 返回**绝对相位（turns）**，折叠时再减 `reference_phase` 并取小数；`frequency_hz()` 为瞬时自转频率。
 
 ### 6.2 Polyco（Tempo1）
 
@@ -959,7 +962,7 @@ B          <binary flag>
 <coeff rows>
 ```
 
-求值（与 PSRCHIVE `Util/tempo/polyco.C` 一致）：
+求值（与 PSRCHIVE `Util/tempo/polyco.C` 一致，已实现于 `src/predict/polyco.cpp`）：
 
 ```text
 tm = (t - TMID) / 60            // 分钟
@@ -967,10 +970,14 @@ phase = REF_PHASE + sum_i c_i * tm^i + tm * REF_FREQ * 60
 frequency = REF_FREQ + (1/60) * sum_{i>=1} i*c_i*tm^(i-1)
 ```
 
-- 支持多个 polyco 块；按 `TMID/NSPAN` 选择覆盖该时刻的块；
-- 60 秒数据块跨界时，Fold 在块边界重新选择预测器（每块一次）；
-- 超出 `NSPAN` 容差（默认 10%）时报 `OutOfRange`，除非 `--allow-extrapolate`；
-- `REF_PHASE` 为整数+小数圈数；负相位处理与源码一致。
+- 求值逐步与 PSRCHIVE 相同：`tm` 取自三段式 MJD 差的 `in_minutes()`，幂次用 long double 递推，
+  每一项先舍入到 double 再按「整数圈 + 小数圈」累加进 `Phase`；用 PSRCHIVE 自带的测试 polyco 核对，
+  相位小数圈 15 位、频率 12 位完全一致。
+- 支持多个 polyco 块；按 `|TMID - t|` 最小选块（与 PSRCHIVE 的 `i_nearest` 相同），范围为本块
+  `NSPAN` 的 ±(1 + 10%)/2；不覆盖时抛 `OutOfRange`，不外推。
+- `iphase` 用牛顿迭代从参考历元出发，停机精度 0.1 ns（PSRCHIVE 相同）。
+- `REF_PHASE` 为整数+小数圈数；负相位时符号只在整数部分（TEMPO 的写法）。
+- 每个折叠分段在段首重新选块、重新求值；见 §7.1。
 
 ### 6.3 T2PREDICT（Tempo2 Chebyshev）
 

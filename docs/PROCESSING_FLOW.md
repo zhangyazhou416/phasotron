@@ -632,6 +632,7 @@ class Source {
 |---|---|---|
 | `Mjd`、`DateTime`（三段式时刻，算术与 PSRCHIVE 逐位一致） | `include/phasotron/core/time.hpp` | 已完成 |
 | `Observation`、`SignalState` | `include/phasotron/core/observation.hpp` | 已完成；`deripple`、PFB 参数待加 |
+| `Phase`、`PhasePredictor`、`Polyco`、`PhaseModel`（`include/phasotron/predict/`，库 `phasotron_predict`） | `include/phasotron/predict/*.hpp` | 已完成；T2PREDICT、`-E` 星历调用外部工具待实现 |
 | `SignalType`、`Signal`（含 `epoch`/`observation`/`RawPacking`）、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
 | `Node`、`ReduceNode`、`Contract`（含 `delay`）、`TypeMismatch`、`NodeRegistry` | `include/phasotron/ops/node.hpp` | 已完成（尚无 `prepare`/`Context`） |
 | `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成；`FileSource`/`RingSource` 待实现 |

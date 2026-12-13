@@ -15,6 +15,14 @@ target_link_libraries(test_time PRIVATE
 )
 add_test(NAME time_model COMMAND test_time)
 
+add_executable(test_predict unit/test_predict.cpp)
+target_include_directories(test_predict PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
+target_link_libraries(test_predict PRIVATE
+    phasotron::predict
+    phasotron_warnings
+)
+add_test(NAME predict COMMAND test_predict)
+
 add_executable(test_flow unit/test_flow.cpp)
 target_include_directories(test_flow PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
 target_link_libraries(test_flow PRIVATE

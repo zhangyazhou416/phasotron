@@ -53,7 +53,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/phasotron"
     COMPONENT dev
 )
 
-install(TARGETS phasotron_core phasotron_pipeline
+install(TARGETS phasotron_core phasotron_predict phasotron_pipeline
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT dev
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT runtime
