@@ -1,0 +1,85 @@
+# Phasotron
+
+原始基带/电压数据 → 折叠脉冲星档案的现代 C++17 DSP 引擎。
+
+- **定位**：DSPSR 的精简重构；与 [Phasar](../phasar)（折叠档案处理）成对。
+- **CLI**：尽可能兼容 dspsr（单/双横线长选项、`-D123.4`、`--threads`、`--cuda`、`-U`、`-Z` 等）。
+- **输入**：PSRFITS、SIGPROC filterbank、DADA 基带文件、DADA 环形缓冲（上游由同作者项目 jue 写入）、UWB（可插拔扩展）。
+- **输出**：PSRFITS 折叠档案；可选 SIGPROC filterbank。
+- **流程**：流程是数据。dspsr 选项或 `--flow` 生成 `Flow`，规划器编译成 `Plan`（`--print-plan` 可见），
+  再由 `Runtime` 执行；并行纯前缀 + 有序归约，`--threads N` 不改变结果。
+- **计算**：CPU 多核基线；可选 CUDA；未来其他计算卡通过后端插件接入。
+- **算法**：相干消色散的响应可相乘；独立卷积可换 FFT overlap-save / 时域 FIR，也可融合进滤波器组（`-F N:D`）；相位模型 exact/taylor。
+- **构建**：CMake + C++17，无 PSRCHIVE / SWIG；CUDA/jue 为可选依赖。
+
+设计文档：
+- [docs/PROCESSING_FLOW.md](docs/PROCESSING_FLOW.md) — **处理流程模型**（`Signal`/`Node`/`Flow`/`Plan`/`Runtime`）、`--flow` 语法、调度与确定性；附 dspsr 现状分析
+- [docs/DESIGN.md](docs/DESIGN.md) — **v2 主设计**：CLI 兼容、统一数据源（文件 / DADA 环）、CPU/CUDA/未来后端、可替换算法
+- [docs/CLI_COMPAT.md](docs/CLI_COMPAT.md) — dspsr 选项逐项兼容矩阵与解析规则
+- [docs/DETAILED_DESIGN.md](docs/DETAILED_DESIGN.md) — 源码对齐的实现细节（数据模型、格式、DSP、PSRFITS）
+- [docs/DESIGN_V1.md](docs/DESIGN_V1.md) — v1 历史设计（无 CUDA / PSRDADA 可选版本）
+
+## 构建与测试
+
+```bash
+cmake --preset debug && cmake --build --preset debug -j
+ctest --preset debug        # log_smoke、flow_model
+```
+
+预设：`debug`、`release`、`asan`（ASan + UBSan）。当前只依赖 CMake ≥ 3.18 与 C++17 编译器。
+
+## 处理流程模型
+
+处理流程是数据：先声明做什么（`Flow`），再规划怎么做（`Plan`），最后执行（`Runtime`）。
+[docs/PROCESSING_FLOW.md](docs/PROCESSING_FLOW.md) 给出完整模型，这里是已落地部分的用法：
+
+```cpp
+#include "phasotron/pipeline/plan.hpp"
+#include "phasotron/pipeline/runtime.hpp"
+
+phasotron::NodeRegistry nodes;      // 节点种类 -> 工厂，程序启动时注册 unpack/detect/fold/…
+
+phasotron::Flow flow;               // 声明
+flow.add("boxcar", {{"n", "4"}});
+flow.add("downsample", {{"q", "2"}});
+flow.add("square");
+flow.add("histogram", {{"nbin", "8"}, {"subint", "7"}});
+
+phasotron::Planner planner;         // 规划：类型检查、窗口几何；有问题时抛出带路径的 Error
+phasotron::Plan plan = planner.plan(flow, source, nodes);
+std::printf("%s\n", plan.describe().c_str());
+
+phasotron::Runtime runtime(plan);   // 执行：按作业窗口依次喂给节点，归约节点按流序累加
+runtime.run(source);
+```
+
+一个节点只需要实现两个函数：`contract()` 在规划期声明它的输出类型、`lookback`、`ratio`、`alignment`，
+`process()` 在运行期处理一个窗口。
+
+## 日志系统
+
+`phasotron_core` 内置 Phasar 同款 spdlog 门面（spdlog 源码内置，不污染公共头文件）：
+
+```cpp
+#include "phasotron/core/log.hpp"
+
+phasotron::log::Config cfg;
+cfg.default_level = phasotron::log::Level::Info;
+phasotron::log::init(cfg);                         // 默认写 stderr，可用 file sink
+phasotron::log::configure_levels("io.psrfits:debug,ops:warn");
+```
+
+源码内部使用带位置前缀的宏（`src/internal/log_macros.hpp`）：
+
+```cpp
+PHASOTRON_LOG_INFO("io.psrfits", "Loaded {} subints", nsub);
+PHASOTRON_THROW(UnsupportedFormat, "unknown format: {}", path);
+```
+
+- 环境变量：`PHASOTRON_LOG_LEVEL=debug`；
+- 默认级别 `warn`，CLI 会在启动时设为 `info`；
+- 日志只写 `stderr`；`PHASOTRON_THROW` 记录一次并抛出同一消息的 `phasotron::Error`。
+
+> 当前进度：Phase 0 进行中。已落地并通过测试：日志/错误基础设施、设计文档、处理流程模型骨架
+> （`Signal`/`Node`/`Flow`/`Planner` 与单线程 `Runtime`）。
+> 下一步：`MJD`/`Observation`、`FileSource` 与 `unpack`/`detect`/`fold` 节点、PSRFITS 写出，接通最小闭环。
