@@ -1,7 +1,11 @@
 #include "phasotron/core/time.hpp"
 
+#include "phasotron/core/error.hpp"
+
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace phasotron {
 
@@ -109,6 +113,69 @@ Mjd Mjd::from_days(double days) noexcept {
     const std::int64_t whole_seconds = static_cast<std::int64_t>(seconds);
     return Mjd(whole_days, static_cast<std::int32_t>(whole_seconds),
                seconds - static_cast<double>(whole_seconds));
+}
+
+Mjd Mjd::parse(const std::string& text) {
+    const auto not_a_date = [&text]() {
+        return Error(ErrorCode::InvalidArgument,
+                     "'" + text + "' is not a Modified Julian Date, such as 58000.125");
+    };
+    // The whole days. The sign is taken from the text, where "-0.5" keeps it and strtoll does not.
+    const char* first = text.c_str();
+    while (*first == ' ' || *first == '\t') {
+        ++first;
+    }
+    const bool negative = *first == '-';
+    char* end = nullptr;
+    errno = 0;
+    const long long days = std::strtoll(first, &end, 10);
+    if (end == first || errno == ERANGE) {
+        throw not_a_date();
+    }
+
+    // The fraction of a day is a string of digits. Its first eight give the whole seconds and
+    // the microseconds in integer arithmetic (10^-8 of a day is 864 microseconds), and the next
+    // ten are added as seconds of their own, a number too small to be rounded away. Beyond
+    // eighteen digits, a hundredth of a picosecond, they are not kept.
+    std::uint64_t high = 0, low = 0;
+    unsigned digits = 0;
+    if (*end != '\0') {
+        if (*end != '.') {
+            throw not_a_date();
+        }
+        for (const char* at = end + 1; *at != '\0'; ++at) {
+            if (*at < '0' || *at > '9') {
+                throw not_a_date();
+            }
+            if (digits < 8) {
+                high = high * 10 + static_cast<std::uint64_t>(*at - '0');
+            } else if (digits < 18) {
+                low = low * 10 + static_cast<std::uint64_t>(*at - '0');
+            }
+            ++digits;
+        }
+        if (digits == 0) {
+            throw not_a_date();
+        }
+        // A short fraction counts its digits from the point, as zeros would follow.
+        while (digits < 8) {
+            high *= 10;
+            ++digits;
+        }
+        while (digits < 18) {
+            low *= 10;
+            ++digits;
+        }
+    }
+    const std::uint64_t micros = high * 864;
+    std::int64_t whole = static_cast<std::int64_t>(micros / 1000000);
+    double rest = static_cast<double>(micros % 1000000) / 1e6 +
+                  static_cast<double>(low * kSecondsPerDay) / 1e18;
+    if (negative) {
+        whole = -whole;
+        rest = -rest;
+    }
+    return Mjd(days, static_cast<std::int32_t>(whole), rest);
 }
 
 Mjd Mjd::from_datetime(const DateTime& date) noexcept {

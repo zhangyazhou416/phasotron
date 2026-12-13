@@ -38,9 +38,10 @@ void usage(const char* name) {
                  "  -b NBIN         phase bins per period\n"
                  "  -c SECONDS      period to fold with, unless -E is given\n"
                  "  -E FILE         fold with a polyco file instead of a period\n"
-                 "  -cepoch MJD     time of phase zero; MJD 0 unless given, as with dspsr's -c alone\n"
+                 "  -cepoch EPOCH    time of phase zero, an MJD or the start of the data (start);\n"
+                 "                  MJD 0 unless given, as with dspsr's -c alone\n"
                  "  -L SECONDS      length of a sub-integration; 60 as with dspsr\n"
-                 "  -Lepoch MJD     time at which the sub-integrations start; dspsr -Lepoch\n"
+                 "  -Lepoch EPOCH   time at which the sub-integrations start; dspsr -Lepoch\n"
                  "  -o ARCHIVE      the archive to write; an existing one is kept unless -O is given\n"
                  "  -O              replace the archive if there is one\n"
                  "  --float32       store the profiles as float32 instead of 16-bit\n"
@@ -119,6 +120,14 @@ int main(int argc, char** argv) {
             fold["period"] = period;
         } else {
             fold["polyco"] = polyco;
+        }
+        // The start of the data; dspsr spells it the same. Its digits are good to ten picoseconds.
+        const std::string start = source->observation().start_time.to_string(17);
+        if (reference_epoch == "start") {
+            reference_epoch = start;
+        }
+        if (subint_epoch == "start") {
+            subint_epoch = start;
         }
         if (!reference_epoch.empty()) {
             fold["epoch"] = reference_epoch;

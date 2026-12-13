@@ -30,7 +30,7 @@ PhaseModel fold_model(const Params& params, const std::string& id) {
         return PhaseModel::from_predictor(
             std::make_shared<const Polyco>(Polyco::load(params.at("polyco"))), phase);
     }
-    const Mjd epoch = params.count("epoch") != 0 ? Mjd::from_days(require_double(params, "epoch", id)) : Mjd();
+    const Mjd epoch = params.count("epoch") != 0 ? require_mjd(params, "epoch", id) : Mjd();
     return PhaseModel::fixed_period(require_double(params, "period", id), epoch, phase);
 }
 
@@ -60,7 +60,7 @@ void register_builtin_nodes(NodeRegistry& registry) {
             schedule.turns = require_uint(params, "turns", id);
         }
         if (params.count("subint_epoch") != 0) {
-            schedule.epoch = Mjd::from_days(require_double(params, "subint_epoch", id));
+            schedule.epoch = require_mjd(params, "subint_epoch", id);
         }
         return std::unique_ptr<Node>(new Fold(fold_model(params, id), static_cast<int>(require_uint(params, "nbin", id)),
                                               schedule, id));

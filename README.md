@@ -38,8 +38,8 @@ PSRFITS search → `unpack` → `detect` → `fold` → `write`：一条命令�
 `psrfold` 是最薄的前端，命令行变成 `fold | write` 两个节点的 `Flow`，规划器补上输入需要的 `unpack`。
 对检测后的数据（不做消色散），同一份输入写出的档案与 dspsr 逐值一致（`tests/unit/test_write.cpp`），
 PSRCHIVE 的 `vap`、`pam`、`pdv` 都能直接读。DADA 基带文件（如 jue 写出的那种）也是直接读的：规划器补上 `unpack` 和
-默认形态的 `detect`（相干乘积），解包结果与 dspsr 逐位相同；以数据起点为相位零点折叠时，档案与 dspsr 逐值相同
-（`tests/data/dada`）。
+默认形态的 `detect`（相干乘积），解包结果与 dspsr 逐位相同；`-cepoch start` 以数据起点为相位零点，与 dspsr 同样写法，
+这样折叠出的档案与 dspsr 逐值相同（`tests/data/dada`）。
 
 ## 处理流程模型
 

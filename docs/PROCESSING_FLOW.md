@@ -664,7 +664,7 @@ class Source {
 
 | 本文内容 | 代码 | 状态 |
 |---|---|---|
-| `Mjd`、`DateTime`（三段式时刻，算术与 PSRCHIVE 逐位一致） | `include/phasotron/core/time.hpp` | 已完成 |
+| `Mjd`、`DateTime`（三段式时刻，算术与 PSRCHIVE 逐位一致；`Mjd::parse` 把书写的 MJD 读到皮秒） | `include/phasotron/core/time.hpp` | 已完成 |
 | `Observation`、`SignalState` | `include/phasotron/core/observation.hpp` | 已完成；`deripple`、PFB 参数待加 |
 | `Phase`、`PhasePredictor`、`Polyco`、`PhaseModel`（`include/phasotron/predict/`，库 `phasotron_predict`；相位对远处的参考时刻不丢精度） | `include/phasotron/predict/*.hpp` | 已完成；T2PREDICT、`-E` 星历调用外部工具待实现 |
 | `SignalType`、`Signal`（含 `epoch`/`observation`/`RawPacking`）、`Rational`、`Buffer` | `include/phasotron/core/{signal,buffer}.hpp` | 已完成 |
@@ -681,7 +681,8 @@ class Source {
 | `fold`（常周期或 polyco；子积分按秒或按周数划分；`Profiles`、`FoldMeta`；与 dspsr `Fold` + `TimeDivide` 一致） | `include/phasotron/ops/fold.hpp` | 已完成；`-y`（未完成的子积分也写出）待实现 |
 | PSRFITS FOLD 写出（`PsrfitsArchiveWriter`，库 `phasotron_io`；主头、`HISTORY`、`SUBINT`，16-bit 或 float32，逐值同 dspsr） | `include/phasotron/io/psrfits_archive.hpp` | 已完成；`LST_SUB` 等可选列、`PSRPARAM`/`POLYCO` 扩展、输出命名约定待实现 |
 | `write`（`WriteArchive : SinkNode`；`file`、`command`、`float32`、`overwrite`、`Lmin`） | `include/phasotron/ops/write.hpp` | 已完成 |
-| `psrfold`（最薄的前端：命令行变成 `fold | write` 的 `Flow`） | `apps/psrfold.cpp` | 已实现 `-b -c -E -cepoch -L -Lepoch -Lmin -o -O --float32 --print-plan -v`，读 PSRFITS search 与 DADA 文件；其余选项随卷积族和 `--flow` 解析器来 |
+| `psrfold`（最薄的前端：命令行变成 `fold | write` 的 `Flow`） | `apps/psrfold.cpp` | 已实现 `-b -c -E -cepoch -L -Lepoch -Lmin -o -O --float32 --print-plan -v`，读 PSRFITS search 与 DADA 文件，
+`-cepoch`、`-Lepoch` 接受 MJD 或 `start`；其余选项随卷积族和 `--flow` 解析器来 |
 | `convolve`/`filterbank`/`dedispersion` | — | 待实现 |
 | 附加端口（`zero_dm`）、汇合 | — | 待实现（当前每个节点一个主输入） |
 

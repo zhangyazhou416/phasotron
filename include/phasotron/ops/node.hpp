@@ -172,6 +172,21 @@ inline double require_double(const Params& params, const std::string& key, const
     }
 }
 
+//! Epoch parameter lookup, read as it is written; names the node and the offending value.
+inline Mjd require_mjd(const Params& params, const std::string& key, const std::string& node) {
+    const auto entry = params.find(key);
+    if (entry == params.end()) {
+        throw Error(ErrorCode::InvalidArgument, node + ": missing parameter " + key);
+    }
+    try {
+        return Mjd::parse(entry->second);
+    } catch (const Error&) {
+        throw Error(ErrorCode::InvalidArgument, node + ": parameter " + key +
+                                                    " must be a Modified Julian Date, such as 58000.125, got '" +
+                                                    entry->second + "'");
+    }
+}
+
 //! The value of an optional parameter, or `fallback` when it is absent.
 inline std::string option(const Params& params, const std::string& key, const std::string& fallback) {
     const auto entry = params.find(key);

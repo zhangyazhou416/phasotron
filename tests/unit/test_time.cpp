@@ -102,6 +102,33 @@ void test_conversion() {
     CHECK(Mjd::from_days(58000.5) == Mjd(58000, 43200, 0.0));
     CHECK(same(Mjd::from_days(58000.0), 58000, 0, 0.0));
     CHECK(std::fabs(Mjd::from_days(0.5).in_days() - 0.5) < 1e-15);
+
+    testkit::section("epochs as written");
+    CHECK(Mjd::parse("58000") == Mjd(58000, 0, 0.0));
+    CHECK(same(Mjd::parse("58000.125"), 58000, 10800, 0.0));
+    CHECK(same(Mjd::parse("58000.00001"), 58000, 0, 0.864));
+    CHECK(same(Mjd::parse("58000.999999"), 58000, 86399, 0.9136));
+    // The first eight digits of the fraction and the next ten are scaled to seconds apart.
+    CHECK(same(Mjd::parse("58000.12345678901234567"), 58000, 10666, 0.666570666665888));
+    CHECK(same(Mjd::parse("-1.5"), -1, -43200, 0.0));
+    // A double number of days places this 123.456789 microseconds only to within a few hundred ns.
+    CHECK(same(Mjd::parse("58000.000000001428898021"), 58000, 0, 1.23456789e-4));
+    CHECK(std::fabs(Mjd::from_days(58000.000000001428898021).seconds_since(Mjd(58000, 0, 1.23456789e-4))) > 1e-8);
+    // What to_string writes reads back the same, to within the ten picoseconds of its digits.
+    for (const Mjd& epoch : {Mjd(58000, 54321, 0.123456789012), Mjd(60001, 86399, 0.999999999999),
+                             Mjd(0, 0, 1.0e-9), Mjd(2451545, 0, 0.5)}) {
+        CHECK(std::fabs(Mjd::parse(epoch.to_string(17)).seconds_since(epoch)) < 1e-11);
+    }
+    for (const char* bad : {"", "abc", "58000.", "58000.1a", "58000.1.5", "58000 5", "58000,5",
+                            "99999999999999999999"}) {
+        bool refused = false;
+        try {
+            static_cast<void>(Mjd::parse(bad));
+        } catch (const phasotron::Error& error) {
+            refused = error.code() == phasotron::ErrorCode::InvalidArgument;
+        }
+        CHECK(refused);
+    }
     CHECK(Mjd(58000, 0, 0.0).to_string(9) == "58000.000000000");
     CHECK(Mjd(58000, 43200, 0.0).to_string(3) == "58000.500");
     CHECK(Mjd(58000, 54321, 0.123456789).to_string(9) == "58000.628716707");

@@ -53,6 +53,12 @@ struct Mjd {
 
     static Mjd from_days(double days) noexcept;
 
+    //! The epoch as written, a number of days such as "58000.123456789012": the whole days, then
+    //! the digits after the point as a fraction of a day, good to a picosecond where a double
+    //! number of days is good to about a microsecond at 60000 days. Throws InvalidArgument for
+    //! anything else.
+    static Mjd parse(const std::string& text);
+
     //! The epoch of a calendar date and time of day.
     static Mjd from_datetime(const DateTime& date) noexcept;
 

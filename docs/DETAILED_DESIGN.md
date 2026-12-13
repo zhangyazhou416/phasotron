@@ -229,7 +229,9 @@ struct Mjd {
   Mjd    add_seconds(double) const noexcept; // this + 秒
   double in_days() const noexcept;           // 仅显示/粗计算，禁止用于折叠相位
   double in_seconds() const noexcept;
-  static Mjd from_days(double);
+  static Mjd from_days(double);              // 已有的 double 天数：6 万天处只有约 1 µs
+  static Mjd parse(const std::string&);       // "58000.123456789012"：按书写的数字读，误差不到 1 ps
+  static Mjd from_datetime(const DateTime&) noexcept;
   DateTime to_datetime() const noexcept;     // 公历日期与时刻
   bool operator<(const Mjd&) const noexcept; // 容差 2e-12 s，与 PSRCHIVE 一致
   bool operator==(const Mjd&) const noexcept;
@@ -241,7 +243,9 @@ struct Mjd {
 实现（`include/phasotron/core/time.hpp`）：三部分的加减、`add_seconds`、`in_seconds()` 的求值顺序、
 比较容差都与 PSRCHIVE 的 `MJD` 类相同，所以与 dspsr 的对照里时间轴不是差异来源；`operator*` 用于取子积分中点。
 `in_seconds()` 在 6 万天处只有约 1 µs 的分辨率——dspsr 默认 `-c` 折叠正是用它取 `fmod` 的，
-这个误差（约 3e-4 个 bin）属于 dspsr 本身，见 §7.1。
+这个误差（约 3e-4 个 bin）属于 dspsr 本身，见 §7.1。`Mjd::parse` 读命令行上的 MJD：小数部分的前 8 位用整数运算化成
+整秒与微秒，其后的 10 位单独化成秒相加，误差不到 1 ps；PSRCHIVE 读字符串时把小数日的全部位数先压成一个 double，
+只能到 10 ps 左右。
 
 规则：
 
@@ -1325,7 +1329,8 @@ class Runtime {
 
 实现（`apps/psrfold.cpp`）：最薄的前端，只说「折叠，然后写出」，其余交给规划器，由它按输入补上缺的节点（PSRFITS search
 输入会被补上 `unpack`；DADA 基带文件再补上默认形态的 `detect`）。已实现 `-b`、`-c`、`-E`、`-cepoch`、`-L`、`-Lepoch`、`-Lmin`、`-o`、`-O`、`--float32`、
-`--print-plan`、`-v`；`-L` 默认 60 s，`-Lmin` 默认 `-L` 的十分之一，与 dspsr 相同。用 `getopt_long_only`，
+`--print-plan`、`-v`；`-L` 默认 60 s，`-Lmin` 默认 `-L` 的十分之一，与 dspsr 相同。`-cepoch` 与 `-Lepoch` 接受 MJD
+（`Mjd::parse` 按书写的数字读）或 `start`（数据的起点），同 dspsr 的拼法。用 `getopt_long_only`，
 `-cepoch`、`-Lepoch` 这类拼在一起的长选项照 dspsr 的拼写接受。其余选项随卷积族和 `--flow` 解析器来。
 
 ### 9.2 `psrfil`

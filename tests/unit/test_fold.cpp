@@ -851,6 +851,28 @@ void test_file() {
     }
 }
 
+void test_epoch_as_written() {
+    testkit::section("fold: the epoch is read as it is written");
+    const Clean clean;
+    Series series(TimeLayout::FPT, 1, 1, clean.start, clean.rate, clean.count, wave);
+    // Bin zero starts 75 microseconds after the data do, three quarters of a sample. The middle
+    // of each whole second of data then lies a quarter of a period past a start of bin zero, so
+    // each sub-integration is stamped 0.400075 s after its start. A double number of days would
+    // place the epoch only to within about 300 ns.
+    Params params = clean.params();
+    params["epoch"] = "58000.125000000868055555";
+    Flow flow;
+    flow.add("fold", params);
+    flow.add("collect");
+    const std::unique_ptr<Plan> plan = run_flow(series, flow, 100);
+    const std::vector<Profiles>& got = collected(*plan, 1);
+    CHECK(got.size() == 4u);
+    const double stamps[] = {0.400075, 1.400075, 2.400075, 3.200075};
+    for (std::size_t k = 0; k < 4 && k < got.size(); ++k) {
+        CHECK(std::fabs(got[k].meta.epoch.seconds_since(Mjd(58000, 10800, stamps[k]))) < 1e-11);
+    }
+}
+
 void test_errors() {
     testkit::section("fold: bad input");
     const Clean clean;
@@ -895,6 +917,16 @@ void test_errors() {
     CHECK(message.find("exactly one of them") != std::string::npos);
     message = thrown([&] { static_cast<void>(make(Params{{"nbin", "8"}, {"period", "abc"}, {"subint", "1"}})); });
     CHECK(message.find("fold#1: parameter period must be a number, got 'abc'") != std::string::npos);
+    message = thrown([&] {
+        static_cast<void>(make(Params{{"nbin", "8"}, {"period", "0.1"}, {"subint", "1"}, {"epoch", "now"}}));
+    });
+    CHECK(message.find("fold#1: parameter epoch must be a Modified Julian Date, such as 58000.125, got 'now'") !=
+          std::string::npos);
+    message = thrown([&] {
+        static_cast<void>(
+            make(Params{{"nbin", "8"}, {"period", "0.1"}, {"subint", "1"}, {"subint_epoch", "58000.5.5"}}));
+    });
+    CHECK(message.find("fold#1: parameter subint_epoch must be a Modified Julian Date") != std::string::npos);
 
     // Only a sink can take what a fold produces, and a sink takes nothing else.
     Flow stream_after_fold;
@@ -962,6 +994,7 @@ int main() {
     test_sinks();
     test_finish_and_reset();
     test_file();
+    test_epoch_as_written();
     test_errors();
     return testkit::report("fold");
 }
