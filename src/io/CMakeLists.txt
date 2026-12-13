@@ -1,8 +1,10 @@
-# [L1] phasotron_io — where data enters and leaves: the Source interface and the PSRFITS
-# search-mode reader. CFITSIO is an implementation detail and is not linked publicly.
+# [L1] phasotron_io — where data enters and leaves: the Source interface, the PSRFITS
+# search-mode reader and the PSRFITS archive writer. CFITSIO is an implementation detail and is
+# not linked publicly.
 
 set(PHASOTRON_IO_SOURCES
     fits.cpp
+    psrfits_archive.cpp
     psrfits_search.cpp
 )
 
@@ -15,6 +17,7 @@ target_include_directories(phasotron_io
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
         ${CFITSIO_INCLUDE_DIR}
+        ${PROJECT_SOURCE_DIR}/src
 )
 
 target_link_libraries(phasotron_io

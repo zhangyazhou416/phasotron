@@ -1,10 +1,12 @@
-# [L3] phasotron_ops — the Node interface and the processing nodes.
+# [L3] phasotron_ops — the Node interface and the processing nodes. The write node uses the
+# archive writer of the I/O layer; nothing else here needs to know about files.
 
 set(PHASOTRON_OPS_SOURCES
     detect.cpp
     fold.cpp
     registry.cpp
     unpack.cpp
+    write.cpp
 )
 
 add_library(phasotron_ops ${PHASOTRON_OPS_SOURCES})
@@ -21,6 +23,7 @@ target_link_libraries(phasotron_ops
         phasotron::core
         phasotron::predict
     PRIVATE
+        phasotron::io
         phasotron_warnings
 )
 

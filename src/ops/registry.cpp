@@ -3,6 +3,7 @@
 #include "phasotron/ops/detect.hpp"
 #include "phasotron/ops/fold.hpp"
 #include "phasotron/ops/unpack.hpp"
+#include "phasotron/ops/write.hpp"
 #include "phasotron/predict/polyco.hpp"
 
 #include <cmath>
@@ -62,6 +63,17 @@ void register_builtin_nodes(NodeRegistry& registry) {
         }
         return std::unique_ptr<Node>(new Fold(fold_model(params, id), static_cast<int>(require_uint(params, "nbin", id)),
                                               schedule, id));
+    });
+    registry.add("write", [](const Params& params, const std::string& id) {
+        WriteArchive::Options options;
+        options.path = option(params, "file", "");
+        options.command = option(params, "command", "");
+        options.float32 = flag(params, "float32", id);
+        options.overwrite = flag(params, "overwrite", id);
+        if (params.count("Lmin") != 0) {
+            options.minimum_seconds = require_double(params, "Lmin", id);
+        }
+        return std::unique_ptr<Node>(new WriteArchive(std::move(options), id));
     });
 }
 

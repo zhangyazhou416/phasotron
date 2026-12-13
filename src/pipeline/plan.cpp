@@ -128,12 +128,28 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
                                                  node_id + hint);
             }
             const std::string fix_id = converter->second.first + "#auto" + std::to_string(++auto_count);
-            const int fix = place(from, type, in_observation, converter->second.first,
-                                  converter->second.second, fix_id, true, depth + 1);
+            int fix = 0;
+            try {
+                fix = place(from, type, in_observation, converter->second.first, converter->second.second,
+                            fix_id, true, depth + 1);
+            } catch (const Error& lacking) {
+                // A node put in that cannot be made has left the flow short of what the node it
+                // was meant to feed takes: that is for the flow to say.
+                throw Error(lacking.code(),
+                            "error[flow]: " + node_id + " takes " + to_string(mismatch.expected()) +
+                                " input, and the " + converter->second.first +
+                                " put in front of it cannot be made:\n  " + lacking.what() +
+                                "\n  path: " + path_to(plan.stages_, from) + " -> " + node_id +
+                                "\n  hint: say the " + converter->second.first +
+                                " in the flow, with what it takes");
+            }
             return place(fix, plan.stages_[static_cast<std::size_t>(fix)].out_type,
                          plan.stages_[static_cast<std::size_t>(fix)].out_observation, node_kind,
                          node_params, node_id, inserted, depth + 1);
         } catch (const Error& error) {
+            if (inserted) {
+                throw;   // Told of where it was to go in, once it is known why it was wanted.
+            }
             throw Error(error.code(), "error[flow]: " + std::string(error.what()) + "\n  path: " +
                                           path_to(plan.stages_, from) + " -> " + node_id);
         }

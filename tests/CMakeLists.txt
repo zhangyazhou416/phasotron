@@ -59,6 +59,18 @@ target_link_libraries(test_fold PRIVATE
 )
 add_test(NAME fold COMMAND test_fold)
 
+add_executable(test_write unit/test_write.cpp)
+target_include_directories(test_write PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit ${CFITSIO_INCLUDE_DIR})
+target_compile_definitions(test_write PRIVATE
+    PHASOTRON_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/data"
+)
+target_link_libraries(test_write PRIVATE
+    phasotron::pipeline
+    phasotron_warnings
+    ${CFITSIO_LIBRARY}
+)
+add_test(NAME write COMMAND test_write)
+
 add_executable(test_flow unit/test_flow.cpp)
 target_include_directories(test_flow PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
 target_link_libraries(test_flow PRIVATE

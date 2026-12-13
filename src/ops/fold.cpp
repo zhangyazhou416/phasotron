@@ -149,6 +149,7 @@ void Fold::begin(const Signal& in) {
     // As dspsr does, the first sub-integration is looked up a little after the start.
     division_ = division_at(in.epoch.add_seconds(0.55 / rate_));
     division_start_ = first_sample(division_);
+    span_end_ = division_start_;
     next_ = first_sample(division_ + 1);
     current_.meta.start_time = time_of(division_start_);
 }
@@ -221,18 +222,29 @@ void Fold::integrate(const Signal& in, std::uint64_t first, std::uint64_t last) 
         }
         at = stop;
     }
+    span_end_ = last;
 }
 
 void Fold::deliver() {
     FoldMeta& meta = current_.meta;
     meta.duration = static_cast<double>(folded_) / rate_;
-    // A sub-integration is stamped with the middle of its time, moved back to the start of bin
-    // zero, as dspsr's Archiver stamps an archive.
+    meta.samples = span_end_ - division_start_;
+    // A sub-integration is stamped with the middle of the time its valid samples cover, moved
+    // back to the start of bin zero, as dspsr's Archiver stamps an archive. dspsr takes the
+    // middle of the whole span, which differs when samples at an edge of it are invalid; an
+    // archive keeps only the length of the valid part, so the middle of that is the time from
+    // which a reader gets both ends right.
     const Mjd end = meta.start_time.add_seconds(meta.duration);
     const Mjd middle = (meta.start_time + end) * 0.5;
     meta.epoch = model_.align_to_bin_zero(middle);
     meta.period = model_.period(middle);
     meta.reference_phase = model_.reference_phase();
+    // An archive begins at the start of the sub-integration, moved back to a start of pulse
+    // phase zero when a predictor gives the phase, as dspsr's Archiver does.
+    meta.archive_start = time_of(division_start_);
+    if (model_.has_predictor()) {
+        meta.archive_start = model_.iphase(model_.phase(meta.archive_start).floor());
+    }
     if (emitting()) {
         observation_.rate_hz = static_cast<double>(nbin_) / meta.period;
         emit(as_signal(current_, observation_, view_));
@@ -267,6 +279,7 @@ void Fold::accumulate(const Signal& in) {
         complete();
         ++division_;
         division_start_ = next_;
+        span_end_ = division_start_;
         current_.meta.start_time = time_of(division_start_);
         next_ = first_sample(division_ + 1);
         // Sub-integrations shorter than a sample hold nothing; too many in a row is not a schedule.

@@ -41,7 +41,8 @@ Signal as_signal(const Profiles& profiles, const Observation& observation, FoldM
 //!
 //! Samples are weighted per polarization and channel: one with weight zero is left out of that
 //! plane and its hit count. The duration of a sub-integration counts the samples that were valid
-//! in the first polarization and channel, as dspsr's Fold counts them from the input weights.
+//! in the first polarization and channel, as dspsr's Fold counts them from the input weights, and
+//! is stamped at the middle of the time they cover.
 class Fold : public ReduceNode {
 public:
     //! How long a sub-integration is.
@@ -99,6 +100,7 @@ private:
     Phase start_phase_;               // Phase, in turns, at which the schedule in turns starts.
     std::uint64_t division_ = 0;      // The sub-integration being integrated.
     std::uint64_t division_start_ = 0;   // The first sample of the sub-integration being integrated.
+    std::uint64_t span_end_ = 0;      // One past the last sample of it folded so far, valid or not.
     std::uint64_t next_ = 0;          // The first sample of the sub-integration after it.
 
     // The phase of the samples: dspsr's phi and phase_per_sample.

@@ -137,11 +137,16 @@ struct FoldMeta {
     int nbin = 0;                          // Phase bins in the period: the samples of the signal.
     const std::uint32_t* hits = nullptr;   // Samples folded into each bin of each (pol, chan) plane; set on
                                            // the metadata of a Folded signal only.
-    Mjd start_time;                        // Time at which the first sample folded starts.
-    double duration = 0.0;                 // Seconds of samples folded; dspsr's integration_length.
-    Mjd epoch;                             // The middle of the integration, moved back to the start of bin zero.
+    Mjd start_time;                        // Time at which the first sample of the sub-integration starts.
+    std::uint64_t samples = 0;             // Samples of the sub-integration, valid or not; dspsr's ndat_total.
+    double duration = 0.0;                 // Seconds of valid samples folded; dspsr's integration_length.
+    Mjd epoch;                             // The middle of the time the valid samples cover, moved back to the
+                                           // start of bin zero.
     double period = 0.0;                   // The folding period at the middle of the integration, in seconds.
     double reference_phase = 0.0;          // Pulse phase at which bin zero starts, in turns.
+    Mjd archive_start;                     // Where an archive that begins with this sub-integration starts:
+                                           // `start_time`, moved back to a start of pulse phase zero when
+                                           // folding with a predictor, as dspsr's Archiver does.
 };
 
 //! One window of data handed to a node.
