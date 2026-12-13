@@ -390,6 +390,10 @@ source → unpack → [invfb] → [conv Before] → [filterbank] → [conv After
 前三条与 dspsr 对基带输入的隐式行为一致（它总会加 `Unpacker`、`Detection`、`Archiver`）。所有自动插入的节点在
 `--print-plan` 里标 `[auto]`，并写入输出的 `HISTORY`；`--strict-flow` 关闭自动补全。
 
+补进去的节点缺参数时，报错说明它是为谁补的、缺的是什么，让人把那个节点写进流程：
+`write` 单独接在检测后的数据上，得到 `write#1 takes Folded input, and the fold put in front of it cannot be made:
+fold#auto1: missing parameter nbin`。解包和检测没有要人给的参数，所以只有它们能被补全。
+
 ### 5.5 化简：`When` 的消失
 
 两条等价规则，由规划器默认执行（`--no-fuse` 关闭）：
@@ -631,8 +635,12 @@ class Source {
 
 1. **模型骨架**（已完成）：`Signal`/`SignalType`、`Node` 接口、用 C++ 手工搭的 `Flow`、规划器的类型检查与几何、
    单线程 `Runtime`。
-2. **最小闭环**：`FileSource`（PSRFITS search）→ `unpack` → `detect` → `fold` → `write(psrfits)`。
-   与 dspsr 同配置对比（无消色散的检测后数据）。（进行中：前四个节点已完成并与 dspsr 逐值对过，`write(psrfits)` 待做。）
+2. **最小闭环**（已完成）：`FileSource`（PSRFITS search）→ `unpack` → `detect` → `fold` → `write(psrfits)`，
+   前端 `psrfold`。与 dspsr 同配置对比（无消色散的检测后数据，30 s、12500 Hz、64 通道，1 极化与 2 极化各一份，
+   `-b 64 -c 0.1 -L 10`）：`DATA`、`DAT_SCL`、`DAT_OFFS`、`DAT_WTS`、`TSUBINT`、`PERIOD` 逐值相同，
+   `OFFS_SUB` 相差不超过 3e-7 s，是 dspsr 取中点自身的舍入；63 个 bin 时两份都完全相同。
+   带 `-cepoch` 时只有首个子积分里一个边界样本的归属不同（§1.3），档案里随之有 188/12288 与 495/24576 个值不同，
+   都在那个样本所在的两个 bin 和缩放因此改变的 profile 里；时间戳的差别也见 §1.3。
 3. **卷积族**：`convolve` + `dedispersion`、`filterbank`、融合规则、`--print-plan`。
    与 dspsr 默认配置逐 bin 对标。
 4. **两个前端**：兼容模板（§5.3）与 `--flow` 解析器；两者生成的 `Flow` 必须逐节点相同。
@@ -656,14 +664,19 @@ class Source {
 | `unpack`（1/2/4/8/16-bit，`RawOrder`，`scloffs`，2-bit 非线性表；与 dspsr `FITSUnpacker` 逐值一致） | `include/phasotron/ops/unpack.hpp` | 已完成 |
 | `detect`（intensity/ppqq/pp/qq/power/coherence/stokes；与 dspsr `Detection` 逐位一致） | `include/phasotron/ops/detect.hpp` | 已完成 |
 | 节点注册表与默认转换（`register_builtin_nodes`、`register_default_converters`） | `include/phasotron/ops/registry.hpp`、`include/phasotron/pipeline/defaults.hpp` | 已完成 |
-| `fold`（常周期或 polyco；子积分按秒或按周数划分；`Profiles`、`FoldMeta`；与 dspsr `Fold` + `TimeDivide` 一致） | `include/phasotron/ops/fold.hpp` | 已完成；过短的首尾子积分在写出时取舍（`-Lmin`）待实现 |
-| PSRFITS FOLD 写出（`write`）、`convolve`/`filterbank`/`dedispersion` | — | 待实现 |
+| `fold`（常周期或 polyco；子积分按秒或按周数划分；`Profiles`、`FoldMeta`；与 dspsr `Fold` + `TimeDivide` 一致） | `include/phasotron/ops/fold.hpp` | 已完成；`-y`（未完成的子积分也写出）待实现 |
+| PSRFITS FOLD 写出（`PsrfitsArchiveWriter`，库 `phasotron_io`；主头、`HISTORY`、`SUBINT`，16-bit 或 float32，逐值同 dspsr） | `include/phasotron/io/psrfits_archive.hpp` | 已完成；`LST_SUB` 等可选列、`PSRPARAM`/`POLYCO` 扩展、输出命名约定待实现 |
+| `write`（`WriteArchive : SinkNode`；`file`、`command`、`float32`、`overwrite`、`Lmin`） | `include/phasotron/ops/write.hpp` | 已完成 |
+| `psrfold`（最薄的前端：命令行变成 `fold | write` 的 `Flow`） | `apps/psrfold.cpp` | 已实现 `-b -c -E -cepoch -L -Lepoch -Lmin -o -O --float32 --print-plan -v`；其余选项随卷积族和 `--flow` 解析器来 |
+| `convolve`/`filterbank`/`dedispersion` | — | 待实现 |
 | 附加端口（`zero_dm`）、汇合 | — | 待实现（当前每个节点一个主输入） |
 
 测试：`tests/unit/test_flow.cpp`（`ctest -R flow_model`）、`tests/unit/test_nodes.cpp`（`ctest -R nodes`；
 unpack 逐样本对照 PSRFITS 文件字节，detect 对照 dspsr 公式，含 float32 逐步一致性，自动补全、报错路径）、
 `tests/unit/test_fold.cpp`（`ctest -R fold`；逐样本独立实现为参照，覆盖窗口与作业跨度、落在 bin 边界上的样本、子积分的划分、
-polyco、权重、汇、PSRFITS 文件）。用一组玩具节点覆盖契约的每个部分，
+polyco、权重、汇、PSRFITS 文件）、`tests/unit/test_write.cpp`（`ctest -R write`；每个 bin 的均值都能事先写出的数据，
+核对档案头、时间戳、权重、16-bit 与 float32 的数据，再与 dspsr 对两个 8-bit 文件写出的档案
+`tests/data/psrfits/dspsr_8bit_*.ar` 逐值对比）。用一组玩具节点覆盖契约的每个部分，
 并以「整条流一次算完」的独立实现为参照，验证结果与作业跨度无关（`0/4/8/16/64/1000`）、未知长度的流、
 带无效样本的权重传播、FPT/TFP 两种布局、多平面、分叉，以及规划期报错的路径。
 

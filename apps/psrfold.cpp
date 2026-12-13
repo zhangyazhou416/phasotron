@@ -1,0 +1,160 @@
+// psrfold: fold search-mode data into a PSRFITS archive, the way dspsr does.
+//
+//   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] -o ARCHIVE [options] FILE
+//
+// The smallest front end there is: it says "fold, then write" and leaves the rest to the
+// planner, which puts in whatever the input needs first, such as unpacking it.
+
+#include "phasotron/io/psrfits_search.hpp"
+#include "phasotron/ops/registry.hpp"
+#include "phasotron/pipeline/defaults.hpp"
+#include "phasotron/pipeline/flow.hpp"
+#include "phasotron/pipeline/plan.hpp"
+#include "phasotron/pipeline/runtime.hpp"
+
+#include <cstdio>
+#include <getopt.h>
+#include <string>
+
+namespace {
+
+using phasotron::Error;
+using phasotron::Flow;
+using phasotron::NodeRegistry;
+using phasotron::Params;
+using phasotron::Plan;
+using phasotron::Planner;
+using phasotron::Runtime;
+
+void usage(const char* name) {
+    std::fprintf(stderr,
+                 "usage: %s -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] -o ARCHIVE [options] FILE\n"
+                 "\n"
+                 "Fold search-mode PSRFITS data into a PSRFITS archive.\n"
+                 "\n"
+                 "  -b NBIN         phase bins per period\n"
+                 "  -c SECONDS      period to fold with, unless -E is given\n"
+                 "  -E FILE         fold with a polyco file instead of a period\n"
+                 "  -cepoch MJD     time of phase zero; MJD 0 unless given, as with dspsr's -c alone\n"
+                 "  -L SECONDS      length of a sub-integration; 60 as with dspsr\n"
+                 "  -Lepoch MJD     time at which the sub-integrations start; dspsr -Lepoch\n"
+                 "  -o ARCHIVE      the archive to write; an existing one is kept unless -O is given\n"
+                 "  -O              replace the archive if there is one\n"
+                 "  --float32       store the profiles as float32 instead of 16-bit\n"
+                 "  --Lmin SECONDS  leave out sub-integrations shorter than this; a tenth of -L, as\n"
+                 "                  dspsr does unless -Lmin is given\n"
+                 "  --print-plan    print what will run, and exit\n"
+                 "  -v              say what is going on\n"
+                 "  -h              this help\n",
+                 name);
+}
+
+//! The command line as it was typed, for the processing history of the archive.
+std::string command_line(int argc, char** argv) {
+    std::string command;
+    for (int i = 0; i < argc; ++i) {
+        if (i != 0) {
+            command += ' ';
+        }
+        command += argv[i];
+    }
+    return command;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    std::string bins;
+    std::string period;
+    std::string polyco;
+    std::string reference_epoch;
+    std::string subint;
+    std::string subint_epoch;
+    std::string output;
+    std::string minimum;
+    bool overwrite = false;
+    bool float32 = false;
+    bool print_plan = false;
+    bool verbose = false;
+
+    // getopt_long_only takes "-Lepoch 58000" and "-cepoch 58000" for the long options they are,
+    // and "-L 10" and "-c 0.1" for the short ones.
+    const option options[] = {
+        {"Lepoch", required_argument, nullptr, 1003}, {"cepoch", required_argument, nullptr, 1004},
+        {"float32", no_argument, nullptr, 1000},      {"Lmin", required_argument, nullptr, 1001},
+        {"print-plan", no_argument, nullptr, 1002},   {nullptr, 0, nullptr, 0},
+    };
+    int taken = 0;
+    while ((taken = getopt_long_only(argc, argv, "b:c:E:L:o:Ohv", options, nullptr)) != -1) {
+        switch (taken) {
+            case 'b': bins = optarg; break;
+            case 'c': period = optarg; break;
+            case 'E': polyco = optarg; break;
+            case 'L': subint = optarg; break;
+            case 'o': output = optarg; break;
+            case 'O': overwrite = true; break;
+            case 'v': verbose = true; break;
+            case 1000: float32 = true; break;
+            case 1001: minimum = optarg; break;
+            case 1002: print_plan = true; break;
+            case 1003: subint_epoch = optarg; break;
+            case 1004: reference_epoch = optarg; break;
+            case 'h': usage(argv[0]); return 0;
+            default: usage(argv[0]); return 2;
+        }
+    }
+    if (bins.empty() || output.empty() || (period.empty() == polyco.empty()) || argc - optind != 1) {
+        usage(argv[0]);
+        return 2;
+    }
+
+    try {
+        phasotron::io::PsrfitsSearchSource source(argv[optind]);
+
+        Params fold{{"nbin", bins}, {"subint", subint.empty() ? "60" : subint}};
+        if (polyco.empty()) {
+            fold["period"] = period;
+        } else {
+            fold["polyco"] = polyco;
+        }
+        if (!reference_epoch.empty()) {
+            fold["epoch"] = reference_epoch;
+        }
+        if (!subint_epoch.empty()) {
+            fold["subint_epoch"] = subint_epoch;
+        }
+        Params write{{"file", output}, {"command", command_line(argc, argv)}};
+        if (overwrite) {
+            write["overwrite"] = "1";
+        }
+        if (float32) {
+            write["float32"] = "1";
+        }
+        // dspsr drops a sub-integration shorter than a tenth of -L unless told otherwise.
+        std::size_t used = 0;
+        const double length = std::stod(fold.at("subint"), &used);
+        write["Lmin"] = minimum.empty() ? std::to_string(0.1 * length) : minimum;
+        Flow flow;
+        flow.add("fold", fold);
+        flow.add("write", write);
+
+        NodeRegistry nodes;
+        phasotron::register_builtin_nodes(nodes);
+        Planner planner;
+        phasotron::register_default_converters(planner);
+        Plan plan = planner.plan(flow, source, nodes);
+        if (print_plan || verbose) {
+            std::printf("%s", plan.describe().c_str());
+        }
+        if (print_plan) {
+            return 0;
+        }
+
+        Runtime runtime(plan);
+        runtime.run(source);
+    } catch (const Error& error) {
+        std::fprintf(stderr, "psrfold: %s\n", error.what());
+        return 1;
+    }
+    return 0;
+}

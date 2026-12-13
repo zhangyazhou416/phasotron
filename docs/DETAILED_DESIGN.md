@@ -718,6 +718,28 @@ q[i] = clamp(q[i], -32768, 32767)   // 与 PSRCHIVE 一致，保留安全边界
 - 所有 worker 共享 writer；每行完整写入后才允许下一行；文件写临时名，`close()` 时 `fits_close_file` + `rename` 原子替换；
 - `--single-archive` 时所有子积分写同一文件；否则按子积分文件名分开。
 
+实现（`include/phasotron/io/psrfits_archive.hpp` 的 `PsrfitsArchiveWriter`；`write` 节点 `WriteArchive : SinkNode`
+在 `src/ops/write.cpp`）与上文的差别：
+
+- 不占位、不插行：表头在第一个子积分到来时写（`nchan`、`npol`、`nbin` 那时才定），之后每完成一个子积分追加一行，
+  `NSUB` 在 `close()` 时回填。文件始终以 `<name>.tmp` 写，`close()` 时改名到位；一个子积分都没有时临时文件被删掉。
+  已有的文件不覆盖，除非给了 `overwrite`。
+- 写的是 `Folded` 信号：float32、FPT 的 bin 和，带 `FoldMeta`（`hits`、`start_time`、`samples`、`duration`、`epoch`、
+  `archive_start`）。第一个子积分定下形状，之后形状不同的被拒绝。
+- 归一化与 16-bit 量化照搬 dspsr `Archiver::set` 和 PSRCHIVE `Profile::scale` 的算式，同一份折叠结果写出逐值相同的档案：
+  `hits == 0` 的 bin 取其余 bin 的均值；有非有限值时整个 profile 置 0、该通道权重 0；
+  `DAT_WTS[ichan] = hits_sum(pol 0) / samples`，`samples` 是子积分里有效与否都算的样本数（dspsr 的 `ndat_total`）。
+- `OFFS_SUB = epoch − archive_start`。`epoch` 是子积分有效部分的中点退到 bin 零点起点（§7.1）；
+  `archive_start` 是第一个子积分的起点，用预测器折叠时退到整周（dspsr 的 `Archiver::set(Pulsar::Archive*)`）。
+  不带 `-cepoch` 时与 dspsr 逐值相同到 3e-7 s；带 `-cepoch` 时 dspsr 仍按 MJD 0 的相位取整，差一个周期（§7.1）。
+- 头里与 dspsr 写出的有意不同：`NBITS`、`TBIN`、`NSBLK`、`ZERO_OFF`、`NBIN_PRD` 按 FOLD 数据写
+  （dspsr 把输入 SEARCH 文件的 `NBITS=8`、`TBIN`、`NSBLK`、`ZERO_OFF` 原样抄了过来，`NBIN_PRD` 写 `*`）；
+  `NRCVR = npol`（dspsr 的档案里是 0）；`OBSBW` 取绝对值，方向由 `CHAN_BW` 表达；`DATE-OBS` 由起始时刻算出
+  （dspsr 照抄输入的 `UNSET`）；`PROC_CMD` 记完整命令行（dspsr 写 `UNKNOWN`）；`DAT_FREQ` 原样抄输入，
+  dspsr 经 float 转一次，差 6e-14 MHz；没有的量写 0，dspsr 写 `*`。
+- 尚未实现：`LST_SUB`、`RA_SUB` 等可选列，`PSRPARAM`/`POLYCO`/`T2PREDICT` 扩展（polyco 折叠时 `PERIOD` 列记子积分中点处的周期），
+  §9.3 的输出命名约定。
+
 ### 4.9 SIGPROC 写出（`psrfil`）
 
 - 头：`HEADER_START`、`source_name`、`telescope_id`（按望远镜映射）、`machine_id`、
@@ -1284,6 +1306,11 @@ class Runtime {
 | 后端/算法 | `--compute-backend`、`--dedisp-method`、`--dedisp-phase`、`--require-backend`、`--list-compute-backends`、`--list-algorithms` | v2 扩展，见 CLI_COMPAT |
 
 **删除/限制**：`-a` 仅接受 PSRFITS；`-j/-J` 报错；`-Y` 接受并忽略；`--skz_config` 支持文档化子集。
+
+实现（`apps/psrfold.cpp`）：最薄的前端，只说「折叠，然后写出」，其余交给规划器，由它按输入补上缺的节点（PSRFITS search
+输入会被补上 `unpack`）。已实现 `-b`、`-c`、`-E`、`-cepoch`、`-L`、`-Lepoch`、`-Lmin`、`-o`、`-O`、`--float32`、
+`--print-plan`、`-v`；`-L` 默认 60 s，`-Lmin` 默认 `-L` 的十分之一，与 dspsr 相同。用 `getopt_long_only`，
+`-cepoch`、`-Lepoch` 这类拼在一起的长选项照 dspsr 的拼写接受。其余选项随卷积族和 `--flow` 解析器来。
 
 ### 9.2 `psrfil`
 

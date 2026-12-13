@@ -40,6 +40,7 @@ find_package(Threads REQUIRED)
 # Targets
 # ---------------------------------------------------------------------------
 add_subdirectory(src)
+add_subdirectory(apps)
 
 if(PHASOTRON_BUILD_TESTS)
     add_subdirectory(tests)
