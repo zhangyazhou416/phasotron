@@ -204,10 +204,28 @@ Plan Planner::plan(const Flow& flow, const Source& source, const NodeRegistry& r
             continue;
         }
         if (stage.in_type.dtype != DType::Float32) {
-            throw Error(ErrorCode::NotImplemented,
-                        "error[flow]: " + stage.id + ": input of type " + to_string(stage.in_type) +
-                            " cannot be windowed yet; raw data has to be unpacked first\n  path: " +
-                            path_to(plan.stages_, static_cast<int>(i)));
+            if (stage.upstream >= 0) {
+                throw Error(ErrorCode::NotImplemented,
+                            "error[flow]: " + stage.id + ": input of type " + to_string(stage.in_type) +
+                                " cannot be windowed yet; raw data has to be unpacked first\n  path: " +
+                                path_to(plan.stages_, static_cast<int>(i)));
+            }
+            // Raw data comes straight from the source, which describes it in the Signal it
+            // hands out. Such a stage reads its input in place, so it cannot look back.
+            if (stage.contract.lookback != 0 || stage.contract.ratio != Rational{1, 1}) {
+                throw Error(ErrorCode::NotImplemented,
+                            "error[flow]: " + stage.id +
+                                ": cannot look back into raw data; unpack it first\n  path: " +
+                                path_to(plan.stages_, static_cast<int>(i)));
+            }
+            const std::uint64_t out_span = plan.job_span_;
+            stage.span_capacity = out_span;
+            stage.out_data.resize(stage.out_type.planes() * out_span *
+                                  static_cast<std::uint64_t>(stage.out_type.ndim) * sizeof(float));
+            if (stage.contract.weights != WeightRule::Drop) {
+                stage.out_weights.resize(stage.out_type.planes() * out_span * sizeof(std::uint16_t));
+            }
+            continue;
         }
         const std::uint64_t in_span = scale_exact(plan.job_span_, stage.in_rate.p, stage.in_rate.q,
                                                   stage.id + " input");

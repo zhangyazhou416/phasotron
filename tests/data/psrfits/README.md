@@ -11,7 +11,10 @@ digifits -q -b 4 -c -nsblk 512 -o search_4bit_1pol_const f1.fil
 mv search_8bit_1pol search_8bit_1pol.fits                        # digifits adds no extension
 ```
 
-`search_8bit_2pol.fits` was made the same way from `-nifs 2 -seed 12` data.
+`search_8bit_2pol.fits` and `search_2bit_2pol.fits` were made the same way from `-nifs 2 -seed 12`
+data. Their two polarizations hold independent noise, which is what tells the order of the
+values inside a sample apart: PSRFITS lists them polarization by polarization, channel fastest,
+and this is how dspsr reads them.
 `fold_mode.ar` is what `dspsr -b 64 -c 0.1 -L 10 -A` folds out of a larger 64-channel version of the
 same signal; it stands for a file that is PSRFITS but not search mode.
 

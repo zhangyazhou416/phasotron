@@ -110,12 +110,19 @@ struct BufferRef {
     bool empty() const noexcept { return data == nullptr; }
 };
 
-//! How the bytes of a Raw signal encode their samples, packed most significant bits first in the time layout
-//! given by the signal type. A packing describes the one window it is attached to.
+//! Order of the values inside one sample of time-major Raw data.
+enum class RawOrder : std::uint8_t {
+    ChanPol,  // [time][chan][pol]: polarization varies fastest, as in float32 TFP data.
+    PolChan,  // [time][pol][chan]: channel varies fastest, as PSRFITS stores search-mode data.
+};
+
+//! How the bytes of a Raw signal encode their samples, packed most significant bits first. A packing
+//! describes the one window it is attached to.
 struct RawPacking {
     bool big_endian = false;              // Multi-byte values are stored most significant byte first.
-    bool is_signed = false;               // Values are signed integers.
+    bool is_signed = false;               // Values of 8 bits or more are two's complement.
     double zero_offset = 0.0;             // Raw value at the zero level.
+    RawOrder order = RawOrder::ChanPol;   // Order of the values of one TFP sample; unused for FPT.
     //! Digitizer scale and offset per row of samples, in the order of the rows (PSRFITS DAT_SCL
     //! and DAT_OFFS). The row counts sum to the window; null when the format has none.
     const std::uint64_t* row_counts = nullptr;
@@ -175,6 +182,15 @@ struct Signal {
         return base + (at * static_cast<std::uint64_t>(type.nchan) + chan_u) *
                           static_cast<std::uint64_t>(type.npol) * ndim +
                pol_u * ndim;
+    }
+
+    //! Floats between the first components of consecutive samples of one (chan, pol): ndim, or the
+    //! whole frame when the layout is TFP.
+    std::uint64_t sample_stride() const noexcept {
+        if (type.layout == TimeLayout::FPT) {
+            return static_cast<std::uint64_t>(type.ndim);
+        }
+        return type.planes() * static_cast<std::uint64_t>(type.ndim);
     }
 
     std::uint16_t* weight(std::int64_t i, int chan = 0, int pol = 0) const noexcept {

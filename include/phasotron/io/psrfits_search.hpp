@@ -13,9 +13,9 @@ class FitsFile;
 
 //! A PSRFITS file in SEARCH mode as a Source.
 //!
-//! It emits the packed samples of the SUBINT table as they are stored, in time, channel,
-//! polarization order, with the digitizer scale and offset of every row attached (RawPacking).
-//! One file handle serves one thread at a time; a parallel runtime opens one per worker.
+//! It emits the packed samples of the SUBINT table as they are stored, with the digitizer scale
+//! and offset of every row attached (RawPacking). One file handle serves one thread at a time;
+//! a parallel runtime opens one per worker.
 class PsrfitsSearchSource : public Source {
 public:
     //! Whether the file is PSRFITS data in SEARCH mode.

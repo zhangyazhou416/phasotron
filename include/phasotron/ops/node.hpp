@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <string>
@@ -114,6 +115,52 @@ inline std::uint64_t require_uint(const Params& params, const std::string& key, 
                                                     " must be a non-negative integer, got '" +
                                                     entry->second + "'");
     }
+}
+
+//! Floating-point parameter lookup that names the node and the offending value.
+inline double require_double(const Params& params, const std::string& key, const std::string& node) {
+    const auto entry = params.find(key);
+    if (entry == params.end()) {
+        throw Error(ErrorCode::InvalidArgument, node + ": missing parameter " + key);
+    }
+    try {
+        std::size_t used = 0;
+        const double value = std::stod(entry->second, &used);
+        if (used != entry->second.size()) {
+            throw std::invalid_argument("trailing characters");
+        }
+        return value;
+    } catch (const std::exception&) {
+        throw Error(ErrorCode::InvalidArgument, node + ": parameter " + key + " must be a number, got '" +
+                                                    entry->second + "'");
+    }
+}
+
+//! The value of an optional parameter, or `fallback` when it is absent.
+inline std::string option(const Params& params, const std::string& key, const std::string& fallback) {
+    const auto entry = params.find(key);
+    return entry == params.end() ? fallback : entry->second;
+}
+
+//! The value of an optional parameter that has to be one of `values`; `fallback` when it is absent.
+inline std::string choice(const Params& params, const std::string& key, std::initializer_list<const char*> values,
+                          const std::string& fallback, const std::string& node) {
+    const std::string value = option(params, key, fallback);
+    std::string list;
+    for (const char* candidate : values) {
+        if (value == candidate) {
+            return value;
+        }
+        list += list.empty() ? "" : ", ";
+        list += candidate;
+    }
+    throw Error(ErrorCode::InvalidArgument,
+                node + ": parameter " + key + " must be one of " + list + ", got '" + value + "'");
+}
+
+//! An optional switch, written as key=1; off when it is absent or 0.
+inline bool flag(const Params& params, const std::string& key, const std::string& node) {
+    return choice(params, key, {"0", "1"}, "0", node) == "1";
 }
 
 //! node kind -> factory. The one place that knows which node names exist.

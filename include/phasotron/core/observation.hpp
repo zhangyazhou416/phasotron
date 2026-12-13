@@ -9,15 +9,18 @@
 namespace phasotron {
 
 //! What one time sample holds.
+//!
+//! Every detected state holds one real value per polarization (ndim = 1): Intensity, PP, QQ and
+//! NthPower have one polarization, PPQQ two, Coherence and Stokes four.
 enum class SignalState : std::uint8_t {
     Nyquist,    // Real voltages.
     Analytic,   // Complex voltages (ndim = 2).
     Intensity,  // PP + QQ.
-    PPQQ,       // PP and QQ.
+    PPQQ,       // PP and QQ, one polarization each.
     PP,         // PP only.
     QQ,         // QQ only.
-    Coherence,  // PP, QQ, Re(PQ), Im(PQ).
-    Stokes,     // I, Q, U, V.
+    Coherence,  // PP, QQ, Re(PQ), Im(PQ), one polarization each.
+    Stokes,     // I, Q, U, V, one polarization each.
     NthPower,   // (PP + QQ)^2.
 };
 

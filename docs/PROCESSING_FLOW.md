@@ -173,6 +173,7 @@ struct Signal {
   `type.rate` 相乘得到，于是任意样本的时刻是 `epoch + i / rate`。运行时按契约里的 `delay` 顺流推算 `epoch`，
   节点不需要知道上游有没有延迟。
 - Raw 域的 `Signal` 里 `data` 指向原始字节、`type` 描述位布局；行级 `DAT_SCL/OFFS` 由 `RawPacking` 给出，
+  连同样本内的取值次序（`RawOrder`：PSRFITS 按极化、通道次快存放，这正是 dspsr 读取的次序），
   随第一个 Reader 落地（PSRFITS search，见 [DETAILED_DESIGN.md §4.3](DETAILED_DESIGN.md)）。
 - 观测元数据（频率轴、起始时刻、已施加的 DM）是 `Observation`（`core/observation.hpp`）：规划期是 `contract()` 的第二个参数，
   运行期挂在 `Signal` 上。
@@ -638,12 +639,16 @@ class Source {
 | `Source` 接口 | `include/phasotron/io/source.hpp` | 已完成 |
 | PSRFITS search 读取（`PsrfitsSearchSource`，库 `phasotron_io`，CFITSIO 私有依赖） | `include/phasotron/io/{fits,psrfits_search}.hpp` | 已完成；SIGPROC/DADA 文件、`RingSource`、`DAT_WTS` 通道权重待实现 |
 | `Flow`（图 + 规范字符串） | `include/phasotron/pipeline/flow.hpp` | 已完成；`--flow` 解析器待实现 |
-| `Planner`（类型检查、自动补全、窗口几何、`describe`） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入、子积分表待实现 |
+| `Planner`（类型检查、自动补全、窗口几何、`describe`；Raw 头节点原位读取） | `include/phasotron/pipeline/plan.hpp` | 已完成；`transpose` 规则、后端绑定、`transfer` 插入、子积分表待实现 |
 | `Runtime` | `include/phasotron/pipeline/runtime.hpp` | 单线程已实现；作业池、多设备、`reset()` 调用点待实现 |
-| 真实节点（`unpack`/`detect`/`fold`/`convolve`/`filterbank`…）与 `Sink` | — | 待实现 |
+| `unpack`（1/2/4/8/16-bit，`RawOrder`，`scloffs`，2-bit 非线性表；与 dspsr `FITSUnpacker` 逐值一致） | `include/phasotron/ops/unpack.hpp` | 已完成 |
+| `detect`（intensity/ppqq/pp/qq/power/coherence/stokes；与 dspsr `Detection` 逐位一致） | `include/phasotron/ops/detect.hpp` | 已完成 |
+| 节点注册表与默认转换（`register_builtin_nodes`、`register_default_converters`） | `include/phasotron/ops/registry.hpp`、`include/phasotron/pipeline/defaults.hpp` | 已完成 |
+| 真实节点（`fold`/`convolve`/`filterbank`…）与 `Sink` | — | 待实现 |
 | 附加端口（`zero_dm`）、汇合 | — | 待实现（当前每个节点一个主输入） |
 
-测试：`tests/unit/test_flow.cpp`（`ctest -R flow_model`）。用一组玩具节点覆盖契约的每个部分，
+测试：`tests/unit/test_flow.cpp`（`ctest -R flow_model`）、`tests/unit/test_nodes.cpp`（`ctest -R nodes`；
+unpack 逐样本对照 PSRFITS 文件字节，detect 对照 dspsr 公式，含 float32 逐步一致性，自动补全、报错路径）。用一组玩具节点覆盖契约的每个部分，
 并以「整条流一次算完」的独立实现为参照，验证结果与作业跨度无关（`0/4/8/16/64/1000`）、未知长度的流、
 带无效样本的权重传播、FPT/TFP 两种布局、多平面、分叉，以及规划期报错的路径。
 

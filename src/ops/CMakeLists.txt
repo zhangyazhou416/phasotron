@@ -1,14 +1,36 @@
 # [L3] phasotron_ops — the Node interface and the processing nodes.
-#
-# Header-only until the first real node lands: for now it holds the Node contract, the node
-# registry, and the parameter helpers that every node is written against.
 
-add_library(phasotron_ops INTERFACE)
-add_library(phasotron::ops ALIAS phasotron_ops)
-
-target_include_directories(phasotron_ops INTERFACE
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+set(PHASOTRON_OPS_SOURCES
+    detect.cpp
+    registry.cpp
+    unpack.cpp
 )
 
-target_link_libraries(phasotron_ops INTERFACE phasotron::core)
+add_library(phasotron_ops ${PHASOTRON_OPS_SOURCES})
+add_library(phasotron::ops ALIAS phasotron_ops)
+
+target_include_directories(phasotron_ops
+    PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+
+target_link_libraries(phasotron_ops
+    PUBLIC
+        phasotron::core
+    PRIVATE
+        phasotron_warnings
+)
+
+# The kernels do their arithmetic in float32 one operation at a time, as dspsr does. Without this
+# a compiler with FMA available (-march=native) would fuse products with the following addition,
+# and the results would change by a rounding and differ from one machine to the next.
+target_compile_options(phasotron_ops PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>
+)
+
+set_target_properties(phasotron_ops PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+    EXPORT_NAME ops
+)

@@ -35,6 +35,18 @@ target_link_libraries(test_psrfits PRIVATE
 )
 add_test(NAME psrfits_search COMMAND test_psrfits)
 
+add_executable(test_nodes unit/test_nodes.cpp)
+target_include_directories(test_nodes PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit ${CFITSIO_INCLUDE_DIR})
+target_compile_definitions(test_nodes PRIVATE
+    PHASOTRON_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/data"
+)
+target_link_libraries(test_nodes PRIVATE
+    phasotron::pipeline
+    phasotron_warnings
+    ${CFITSIO_LIBRARY}
+)
+add_test(NAME nodes COMMAND test_nodes)
+
 add_executable(test_flow unit/test_flow.cpp)
 target_include_directories(test_flow PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
 target_link_libraries(test_flow PRIVATE

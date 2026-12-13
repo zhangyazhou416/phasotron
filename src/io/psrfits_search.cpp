@@ -161,6 +161,12 @@ void PsrfitsSearchSource::read_header() {
                                     " bytes, but NSBLK x NCHAN x NPOL x NBITS/8 is " +
                                     std::to_string(bytes_per_row));
     }
+    // Fewer than eight bits per value: the values of each polarization start on a new byte, so
+    // they fill whole bytes only when a row of channels is a whole number of bytes.
+    if (nbit < 8 && nchan % (8 / nbit) != 0) {
+        throw unsupported(path, std::to_string(nchan) + " channels of " + std::to_string(nbit) +
+                                    " bits do not fill a whole number of bytes");
+    }
     const long long polchan = nchan * npol;
     if ((scale_column_ == 0) != (offset_column_ == 0) ||
         (scale_column_ != 0 && fits.column_bytes(scale_column_) != 4 * polchan)) {
@@ -202,7 +208,10 @@ void PsrfitsSearchSource::read_header() {
     observation.centre_frequency_mhz =
         observation.frequencies_mhz.empty() ? fits.real("OBSFREQ", 0.0) : centre / static_cast<double>(nchan);
 
+    // PSRFITS stores the values of a sample polarization by polarization, channel fastest, and
+    // this is how dspsr reads them; its digitizer writes them the same way, whatever the width.
     packing_ = RawPacking{};
+    packing_.order = RawOrder::PolChan;
     packing_.big_endian = nbit > 8;  // Multi-byte FITS values are stored most significant byte first.
     packing_.is_signed = fits.integer("SIGNINT", 0) != 0 || nbit == 16;
     packing_.zero_offset = std::fabs(fits.real("ZERO_OFF", 0.0));

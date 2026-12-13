@@ -111,6 +111,41 @@ Mjd output_epoch(const Signal& feed, const Plan::Stage& stage, std::uint64_t fir
     return feed.epoch.add_seconds(seconds);
 }
 
+//! The input window of a stage for this job: the new samples of `feed` behind the history
+//! the stage asked for.
+Signal stage_window(Plan::Stage& stage, const Signal& feed) {
+    if (feed.type.dtype == DType::Packed) {
+        // Raw data is read in place: the signal of the source is the whole window.
+        return feed;
+    }
+    // The window always has `lookback` slots ahead of the new samples. Those hold the tail
+    // of the previous window, or zeros with weight 0 before the stream has started.
+    const std::int64_t lookback = static_cast<std::int64_t>(stage.contract.lookback);
+    const std::int64_t history =
+        static_cast<std::int64_t>(std::min(stage.contract.lookback, stage.consumed));
+    Signal in = input_window(stage);
+    in.epoch = feed.epoch;
+    in.observation = feed.observation;
+    if (!feed.weights.empty()) {
+        in.weights = stage.in_weights.ref();
+    }
+    // Where the samples to keep sit now, counted from the valid region of the previous window.
+    const std::int64_t kept_at = static_cast<std::int64_t>(stage.buffered) - lookback - history;
+    copy_samples(in, -history, in, kept_at, static_cast<std::uint64_t>(history));
+    if (!in.weights.empty()) {
+        copy_weights(in, -history, in, kept_at, static_cast<std::uint64_t>(history));
+    }
+    zero_samples(in, -lookback, lookback - history);
+    const std::uint64_t in_span = feed.window.size();
+    copy_samples(in, 0, feed, 0, in_span);
+    if (!in.weights.empty()) {
+        copy_weights(in, 0, feed, 0, in_span);
+    }
+    stage.buffered = stage.contract.lookback + in_span;
+    in.window = Window{stage.consumed, stage.consumed + in_span};
+    return in;
+}
+
 //! Derive the output weights from the input weights, as the contract says.
 //! Recompute leaves them to the node, so there is nothing to do here for it.
 void propagate_weights(const Plan::Stage& stage, const Signal& in, Signal& out) {
@@ -182,32 +217,8 @@ void Runtime::run_job(const Signal& head) {
             continue;
         }
 
-        // The window always has `lookback` slots ahead of the new samples. Those hold the tail
-        // of the previous window, or zeros with weight 0 before the stream has started.
-        const std::uint64_t in_span = feed.window.size();
-        const std::int64_t lookback = static_cast<std::int64_t>(stage.contract.lookback);
-        const std::int64_t history =
-            static_cast<std::int64_t>(std::min(stage.contract.lookback, stage.consumed));
-        Signal in = input_window(stage);
-        in.epoch = feed.epoch;
-        in.observation = feed.observation;
-        if (!feed.weights.empty()) {
-            in.weights = stage.in_weights.ref();
-        }
-        // Where the samples to keep sit now, counted from the valid region of the previous window.
-        const std::int64_t kept_at =
-            static_cast<std::int64_t>(stage.buffered) - lookback - history;
-        copy_samples(in, -history, in, kept_at, static_cast<std::uint64_t>(history));
-        if (!in.weights.empty()) {
-            copy_weights(in, -history, in, kept_at, static_cast<std::uint64_t>(history));
-        }
-        zero_samples(in, -lookback, lookback - history);
-        copy_samples(in, 0, feed, 0, in_span);
-        if (!in.weights.empty()) {
-            copy_weights(in, 0, feed, 0, in_span);
-        }
-        stage.buffered = stage.contract.lookback + in_span;
-        in.window = Window{stage.consumed, stage.consumed + in_span};
+        Signal in = stage_window(stage, feed);
+        const std::uint64_t in_span = in.window.size();
 
         // Output j needs inputs up to j*q/p, so a short final window yields fewer outputs.
         const Rational& ratio = stage.contract.ratio;
