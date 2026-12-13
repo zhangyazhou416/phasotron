@@ -15,6 +15,19 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Expose compile_commands.json at <project>/build/ so editors and language
+# servers (clangd / clice) find it with their default build/ probe — the
+# per-preset copies live in build/<preset>/, one level deeper than the probe.
+if(CMAKE_EXPORT_COMPILE_COMMANDS)
+    file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/build")
+    execute_process(
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_BINARY_DIR}/compile_commands.json"
+            "${CMAKE_SOURCE_DIR}/build/compile_commands.json"
+    )
+endif()
+
+
 include(GNUInstallDirs)
 include(CTest)
 

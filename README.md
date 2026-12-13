@@ -1,8 +1,8 @@
-# Phasotron
+# PHASOTRON
 
 原始基带/电压数据 → 折叠脉冲星档案的现代 C++17 DSP 引擎。
 
-- **定位**：DSPSR 的精简重构；与 [Phasar](../phasar)（折叠档案处理）成对。
+- **定位**：DSPSR 的精简重构；与 [PHASAR](https://github.com/zhangyazhou416/phasar)（折叠档案处理）成对。
 - **CLI**：尽可能兼容 dspsr（单/双横线长选项、`-D123.4`、`--threads`、`--cuda`、`-U`、`-Z` 等）。
 - **输入**：PSRFITS、SIGPROC filterbank、DADA 基带文件、DADA 环形缓冲（上游由同作者项目 jue 写入）、UWB（可插拔扩展）。
 - **输出**：PSRFITS 折叠档案；可选 SIGPROC filterbank。
