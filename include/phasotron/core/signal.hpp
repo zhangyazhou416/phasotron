@@ -114,6 +114,7 @@ struct BufferRef {
 enum class RawOrder : std::uint8_t {
     ChanPol,  // [time][chan][pol]: polarization varies fastest, as in float32 TFP data.
     PolChan,  // [time][pol][chan]: channel varies fastest, as PSRFITS stores search-mode data.
+    PolBlock, // [pol-block]: CASPSR-style: 4 consecutive samples of pol 0, then 4 of pol 1.
 };
 
 //! How the bytes of a Raw signal encode their samples, packed most significant bits first. A packing

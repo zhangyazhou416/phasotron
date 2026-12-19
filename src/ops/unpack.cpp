@@ -64,6 +64,29 @@ void unpack_values(const unsigned char* bytes, std::int64_t count, std::int64_t 
     }
 }
 
+//! Unpack CASPSR-style 8-bit data: blocks of 4 consecutive samples of pol 0,
+//! then 4 of pol 1, repeated.  Two's complement.
+void unpack_polblock_8bit(const unsigned char* bytes, std::int64_t count, std::int64_t npol,
+                          const RawPacking& packing, const Scaling& scaling,
+                          float* const* into, const std::int64_t* into_strides) {
+    const std::int64_t block = 4 * npol;  // bytes per block: 4 samples × npol
+    for (std::int64_t at = 0; at < count;) {
+        const std::int64_t n = std::min<std::int64_t>(4, count - at);
+        for (std::int64_t pol = 0; pol < npol; ++pol) {
+            const unsigned char* src = bytes + pol * 4;
+            float* dst = into[pol] + at * into_strides[pol];
+            for (std::int64_t j = 0; j < n; ++j) {
+                const float value = packing.levels != nullptr
+                                        ? packing.levels[src[j]]
+                                        : static_cast<float>(static_cast<signed char>(src[j]));
+                dst[j * into_strides[pol]] = scaling.of(value);
+            }
+        }
+        bytes += static_cast<std::size_t>(block);
+        at += n;
+    }
+}
+
 //! unpack_values for any supported sample width.
 void unpack_run(int nbit, const unsigned char* bytes, std::int64_t count, std::int64_t values,
                 std::int64_t index, const RawPacking& packing, const Scaling& scaling, float* into,
@@ -136,6 +159,21 @@ void Unpack::process(const Signal& in, Signal& out) {
     const std::int64_t out_stride = static_cast<std::int64_t>(out.sample_stride());
     // Without digitizer scales there is nothing to apply.
     const bool scaled = scale_offset_ && packing.scales != nullptr && packing.offsets != nullptr;
+
+    // CASPSR-style PolBlock layout: 4 consecutive samples of pol 0, then 4 of pol 1.
+    if (packing.order == RawOrder::PolBlock) {
+        if (type.nbit != 8 || ndim != 1 || nchan != 1) {
+            throw Error(ErrorCode::NotImplemented,
+                        id_ + ": PolBlock unpacking needs 8-bit single-channel single-dim data");
+        }
+        const std::int64_t count = static_cast<std::int64_t>(in.window.size());
+        const unsigned char* bytes = static_cast<const unsigned char*>(in.data.data);
+        Scaling scaling;   // CASPSR has no digitizer scales.
+        float* into[2] = {out.sample(0, 0, 0), out.sample(0, 0, 1)};
+        const std::int64_t strides[2] = {out_stride, out_stride};
+        unpack_polblock_8bit(bytes, count, npol, packing, scaling, into, strides);
+        return;
+    }
 
     // Rows run back to back through the window, and each takes a whole number of bytes.
     const unsigned char* bytes = static_cast<const unsigned char*>(in.data.data);

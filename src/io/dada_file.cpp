@@ -290,8 +290,16 @@ void DadaFileSource::read_header() {
 
     // Values lie in the order of a TFP sample, polarization by polarization within a channel and
     // the real part before the imaginary one; their levels are those of dspsr's generic table.
+    // CASPSR is different: its data come in blocks of 4 consecutive samples of one polarization
+    // followed by 4 of the other, as CASPSRUnpacker reads them.
     packing_ = RawPacking{};
-    packing_.order = RawOrder::ChanPol;
+    const std::string instrument = observation.backend;
+    if (instrument == "CASPSR" && nbit == 8 && npol == 2 && ndim == 1) {
+        packing_.order = RawOrder::PolBlock;
+        packing_.is_signed = true;   // CASPSR stores two's complement 8-bit.
+    } else {
+        packing_.order = RawOrder::ChanPol;
+    }
     levels_ = generic_levels(static_cast<int>(nbit), twos_complement);
     packing_.levels = levels_.data();
 }
