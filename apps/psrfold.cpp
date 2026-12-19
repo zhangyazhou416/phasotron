@@ -162,8 +162,9 @@ int main(int argc, char** argv) {
     // Output
     std::string output;
     app.add_option("-o,--output", output, "Archive path; default m<MJD>.ar")->group("Output");
-    bool overwrite{false};
-    app.add_flag("-O", overwrite, "Replace existing archive")->group("Output");
+    bool overwrite{true};
+    app.add_flag("-O", overwrite, "Replace existing archive (default: on)")->group("Output");
+    app.add_flag("--no-overwrite", overwrite, "Keep existing archive")->group("Output");
     std::string output_ext;
     app.add_option("-e", output_ext, "Output filename extension")->group("Output");
     std::string archive_class;
