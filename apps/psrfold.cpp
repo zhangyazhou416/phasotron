@@ -170,8 +170,9 @@ int main(int argc, char** argv) {
     app.add_flag("--float32", float32, "Float32 profiles instead of int16")->group("Output");
 
     // Memory and performance
-    std::string threads, cuda_devices, cpu_cores, max_ram, min_ram, fft_library;
-    app.add_option("--threads", threads, "CPU threads")->group("Memory/Performance");
+    unsigned nthreads{0};
+    std::string cuda_devices, cpu_cores, max_ram, min_ram, fft_library;
+    app.add_option("--threads", nthreads, "CPU threads (0=auto)")->group("Memory/Performance");
     app.add_option("--cuda", cuda_devices, "CUDA devices")->group("Memory/Performance");
     app.add_option("--cpu", cpu_cores, "CPU core affinity")->group("Memory/Performance");
     app.add_option("-U", max_ram, "Upper limit on RAM (MB or minXk)")->group("Memory/Performance");
@@ -235,8 +236,6 @@ int main(int argc, char** argv) {
         }
 
         // Not-yet-implemented checks.
-        if (!threads.empty())
-            std::fprintf(stderr, "psrfold: warning: --threads is not implemented yet\n");
         if (!cuda_devices.empty())
             throw Error(ErrorCode::NotImplemented, "--cuda: GPU acceleration is not implemented yet");
         if (!fft_library.empty() && fft_library != "help") {

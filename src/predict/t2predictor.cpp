@@ -215,6 +215,12 @@ T2Predictor T2Predictor::load(const std::string& path) {
     return parse(text);
 }
 
+//! MJD to double days: day + (sec + frac) / 86400.
+inline double to_double_days(const Mjd& t) noexcept {
+    return static_cast<double>(t.day) +
+           (static_cast<double>(t.sec) + t.frac) / 86400.0;
+}
+
 const ChebyshevSegment& T2Predictor::covering(double mjd_day) const {
     for (const auto& seg : segments_) {
         if (mjd_day >= seg.mjd_start && mjd_day < seg.mjd_end)
@@ -226,7 +232,7 @@ const ChebyshevSegment& T2Predictor::covering(double mjd_day) const {
 }
 
 bool T2Predictor::covers(const Mjd& time) const noexcept {
-    const double mjd = time.to_double_days();
+    const double mjd = to_double_days(time);
     for (const auto& seg : segments_) {
         if (mjd >= seg.mjd_start && mjd < seg.mjd_end) return true;
     }
@@ -234,7 +240,7 @@ bool T2Predictor::covers(const Mjd& time) const noexcept {
 }
 
 Phase T2Predictor::phase(const Mjd& time) const {
-    const double mjd = time.to_double_days();
+    const double mjd = to_double_days(time);
     const auto& seg = covering(mjd);
 
     // Normalised coordinates in [-1, 1].
@@ -264,7 +270,7 @@ Phase T2Predictor::phase(const Mjd& time) const {
 }
 
 long double T2Predictor::frequency(const Mjd& time) const {
-    const double mjd = time.to_double_days();
+    const double mjd = to_double_days(time);
     const auto& seg = covering(mjd);
 
     const double u_t = -1.0 + 2.0 * (mjd - seg.mjd_start) / (seg.mjd_end - seg.mjd_start);
