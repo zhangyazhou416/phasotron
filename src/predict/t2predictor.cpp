@@ -86,17 +86,37 @@ void eval_chebyshev_deriv(double u, const std::vector<double>& basis,
 
 } // namespace
 
+// Parse a T2PREDICT text file (Tempo2 ChebyModelSet format).
+//
+// The grammar is line-oriented:
+//   ChebyModelSet <N> segments        ← header, count ignored
+//   ChebyModel BEGIN                   ← starts one segment
+//     PSRNAME  <name>
+//     SITENAME <site>
+//     TIME_RANGE  <mjd_start>  <mjd_end>
+//     FREQ_RANGE  <f_start_mhz>  <f_end_mhz>
+//     DISPERSION_CONSTANT  <K>        ← turns * MHz^2
+//     NCOEFF_TIME  <nt>
+//     NCOEFF_FREQ  <nf>
+//     COEFFS  <c00> <c01> ... <c0,nf-1>  ← one row per time index
+//     ...                                ← continuation lines allowed
+//     COEFFS  <c10> <c11> ... <c1,nf-1>
+//     ...
+//   ChebyModel END
+//
+// Coefficients are stored in column-major order: coeffs[ifreq * ncoeff_time + itime],
+// matching the tempo2 cheby2d memory layout.
 T2Predictor T2Predictor::parse(std::string text) {
     T2Predictor result;
-    result.text_ = text;
+    result.text_ = text;  // Keep a copy of the raw text for PSRFITS provenance.
 
     std::istringstream stream(text);
     std::vector<ChebyshevSegment> segments;
-    bool inside = false;
-    ChebyshevSegment current;
-    std::vector<double> row;     // Values of the current COEFFS row being collected.
-    bool reading_coeffs = false;
-    std::size_t rows_done = 0;   // Completed coefficient rows (itime index).
+    bool inside = false;                  // true between ChebyModel BEGIN and END
+    ChebyshevSegment current;             // the segment being assembled
+    std::vector<double> row;              // values of the current COEFFS row
+    bool reading_coeffs = false;          // true while collecting a wrapped COEFFS row
+    std::size_t rows_done = 0;            // completed rows (== itime index)
 
     auto flush_row = [&]() {
         if (current.ncoeff_freq == 0 || row.size() < current.ncoeff_freq) return;

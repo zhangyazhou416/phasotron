@@ -12,6 +12,10 @@
 - **算法**：相干消色散的响应可相乘；独立卷积可换 FFT overlap-save / 时域 FIR，也可放进滤波器组的 FFT 里（`-F N:D`）；相位模型 exact/taylor。
 - **构建**：CMake + C++17，无 PSRCHIVE / SWIG；CUDA/jue 为可选依赖。
 
+操作手册：
+- [docs/MANUAL.md](docs/MANUAL.md) — English user manual (installation, quick-start, all CLI options, processing model, troubleshooting)
+- [docs/MANUAL.zh.md](docs/MANUAL.zh.md) — 中文用户手册（安装、快速入门、全部 CLI 选项、处理模型、故障排查）
+
 设计文档：
 - [docs/PROCESSING_FLOW.md](docs/PROCESSING_FLOW.md) — **处理流程模型**（`Signal`/`Node`/`Flow`/`Plan`/`Runtime`）、`--flow` 语法、调度与确定性；附 dspsr 现状分析
 - [docs/DESIGN.md](docs/DESIGN.md) — **v2 主设计**：CLI 兼容、统一数据源（文件 / DADA 环）、CPU/CUDA/未来后端、可替换算法

@@ -60,22 +60,24 @@ int main() {
     // u_t = -1 + 2*(mjd-58000)
     Mjd t0(58000, 0, 0.0);          // MJD 58000.0 → u_t = -1 → phase = -6000
     Mjd t1(58000, 43200, 0.0);      // MJD 58000.5 → u_t = 0  → phase = 0
-    Mjd t2_(58001, 0, 0.0);         // MJD 58001.0 → u_t = 1  → phase = 6000
+    // TIME_RANGE [58000, 58001) is half-open; 58001.0 itself is not covered.
+    Mjd t_edge(58000, 86399, 0.0);  // 58000.999988 → just inside [58000, 58001)
 
     CHECK(t2.covers(t0));
     CHECK(t2.covers(t1));
-    CHECK(t2.covers(t2_));
+    CHECK(t2.covers(t_edge));
 
     Phase p0 = t2.phase(t0);
-    // phase = 6000 * (-1) = -6000 turns
+    // u_t = -1, phase = -6000 turns
     CHECK(std::abs(p0.in_turns() + 6000.0) < 0.01);
 
     Phase p1 = t2.phase(t1);
-    CHECK(std::abs(p1.in_turns()) < 0.01);  // ~0 turns
+    // u_t = 0, phase = 0 turns
+    CHECK(std::abs(p1.in_turns()) < 0.01);
 
-    Phase p2 = t2.phase(t2_);
-    // phase = 6000 * 1 = 6000 turns
-    CHECK(std::abs(p2.in_turns() - 6000.0) < 0.01);
+    Phase pe = t2.phase(t_edge);
+    // u_t ≈ 1, phase ≈ 6000 turns
+    CHECK(std::abs(pe.in_turns() - 6000.0) < 0.01);
 
     // ---- 3. Frequency ----
     // dphi/dmjd = 6000 * 2 = 12000 turns/day
