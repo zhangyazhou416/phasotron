@@ -62,61 +62,61 @@ ctest --preset release --output-on-failure
 
 ```bash
 # 最简单折叠：64 个相位 bin，周期 0.1 s，子积分 10 s
-./build/release/apps/psrfold -b 64 -c 0.1 -L 10 -o out.ar search.fits
+psrfold -b 64 -c 0.1 -L 10 -o out.ar search.fits
 ```
 
 ### 使用预测器折叠
 
 ```bash
 # Polyco 预测器（Tempo1 格式）
-./build/release/apps/psrfold -b 256 -P polyco.dat -L 30 -o out.ar search.fits
+psrfold -b 256 -P polyco.dat -L 30 -o out.ar search.fits
 
 # T2PREDICT 文件（Tempo2 ChebyModelSet 格式）—— 同一 -P 选项，自动识别
-./build/release/apps/psrfold -b 256 -P t2predict.txt -L 30 -o out.ar search.fits
+psrfold -b 256 -P t2predict.txt -L 30 -o out.ar search.fits
 ```
 
 ### 相干消色散 + 滤波器组
 
 ```bash
 # DM=12.5 消色散，512 通道，折叠
-./build/release/apps/psrfold -D 12.5 -F 512 -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
+psrfold -D 12.5 -F 512 -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
 
 # 消色散放在滤波器组内部（dspsr -F N:D）
-./build/release/apps/psrfold -D 12.5 -F 512:D -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
+psrfold -D 12.5 -F 512:D -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
 
 # 消色散放在滤波器组之前（dspsr -F N:B）
-./build/release/apps/psrfold -D 12.5 -F 512:B -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
+psrfold -D 12.5 -F 512:B -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
 ```
 
 ### 通道间延迟消除（-K）
 
 ```bash
 # 消除通道间色散延迟（非相干），适用于检测后数据
-./build/release/apps/psrfold -D 20 -K -b 64 -c 0.1 -L 10 -o out.ar search.fits
+psrfold -D 20 -K -b 64 -c 0.1 -L 10 -o out.ar search.fits
 ```
 
 ### 多核折叠
 
 ```bash
 # 使用 4 个 CPU 线程，结果与单线程完全一致
-./build/release/apps/psrfold --threads 4 -b 64 -c 0.1 -L 10 -o out.ar search.fits
+psrfold --threads 4 -b 64 -c 0.1 -L 10 -o out.ar search.fits
 ```
 
 ### 转换为 filterbank 文件（psrfil）
 
 ```bash
 # 输出 8-bit SIGPROC filterbank 文件
-./build/release/apps/psrfil -b 8 -o out.fil search.fits
+psrfil -b 8 -o out.fil search.fits
 
 # 输出 32-bit 浮点 filterbank 文件
-./build/release/apps/psrfil --float32 -o out.fil baseband.dada
+psrfil --float32 -o out.fil baseband.dada
 ```
 
 ### 查看执行计划
 
 ```bash
 # 运行前查看处理管线
-./build/release/apps/psrfold -b 64 -c 0.1 -D 10 -F 512 -L 10 -o out.ar baseband.dada --print-plan
+psrfold -b 64 -c 0.1 -D 10 -F 512 -L 10 -o out.ar baseband.dada --print-plan
 ```
 
 ---

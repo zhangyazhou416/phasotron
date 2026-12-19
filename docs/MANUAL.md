@@ -62,61 +62,61 @@ Optional features:
 
 ```bash
 # The simplest fold: 64 phase bins, 0.1 s period, 10 s sub-integrations
-./build/release/apps/psrfold -b 64 -c 0.1 -L 10 -o out.ar search.fits
+psrfold -b 64 -c 0.1 -L 10 -o out.ar search.fits
 ```
 
 ### Fold with a predictor
 
 ```bash
 # Polyco predictor (Tempo1 format)
-./build/release/apps/psrfold -b 256 -P polyco.dat -L 30 -o out.ar search.fits
+psrfold -b 256 -P polyco.dat -L 30 -o out.ar search.fits
 
 # T2PREDICT file (Tempo2 ChebyModelSet format) — same -P option, auto-detected
-./build/release/apps/psrfold -b 256 -P t2predict.txt -L 30 -o out.ar search.fits
+psrfold -b 256 -P t2predict.txt -L 30 -o out.ar search.fits
 ```
 
 ### Coherent dedispersion + filterbank
 
 ```bash
 # Dedisperse at DM=12.5, split into 512 channels, fold
-./build/release/apps/psrfold -D 12.5 -F 512 -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
+psrfold -D 12.5 -F 512 -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
 
 # Dedispersion inside the filterbank (dspsr -F N:D)
-./build/release/apps/psrfold -D 12.5 -F 512:D -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
+psrfold -D 12.5 -F 512:D -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
 
 # Dedispersion before the filterbank (dspsr -F N:B)
-./build/release/apps/psrfold -D 12.5 -F 512:B -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
+psrfold -D 12.5 -F 512:B -b 128 -c 0.005 -L 10 -o out.ar baseband.dada
 ```
 
 ### Inter-channel delay removal (-K)
 
 ```bash
 # Remove dispersive delays between channels (incoherent)
-./build/release/apps/psrfold -D 20 -K -b 64 -c 0.1 -L 10 -o out.ar search.fits
+psrfold -D 20 -K -b 64 -c 0.1 -L 10 -o out.ar search.fits
 ```
 
 ### Multi-core folding
 
 ```bash
 # Use 4 CPU threads; result is identical to single-thread
-./build/release/apps/psrfold --threads 4 -b 64 -c 0.1 -L 10 -o out.ar search.fits
+psrfold --threads 4 -b 64 -c 0.1 -L 10 -o out.ar search.fits
 ```
 
 ### Convert to filterbank file (psrfil)
 
 ```bash
 # Write an 8-bit SIGPROC filterbank file
-./build/release/apps/psrfil -b 8 -o out.fil search.fits
+psrfil -b 8 -o out.fil search.fits
 
 # Write a 32-bit float filterbank file
-./build/release/apps/psrfil --float32 -o out.fil baseband.dada
+psrfil --float32 -o out.fil baseband.dada
 ```
 
 ### Inspect the plan
 
 ```bash
 # See the processing pipeline before running it
-./build/release/apps/psrfold -b 64 -c 0.1 -D 10 -F 512 -L 10 -o out.ar baseband.dada --print-plan
+psrfold -b 64 -c 0.1 -D 10 -F 512 -L 10 -o out.ar baseband.dada --print-plan
 ```
 
 ---
