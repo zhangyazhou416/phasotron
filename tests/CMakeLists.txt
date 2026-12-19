@@ -120,3 +120,19 @@ target_link_libraries(test_flow PRIVATE
     phasotron_warnings
 )
 add_test(NAME flow_model COMMAND test_flow)
+
+add_executable(test_flow_parse unit/test_flow_parse.cpp)
+target_include_directories(test_flow_parse PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
+target_link_libraries(test_flow_parse PRIVATE
+    phasotron::pipeline
+    phasotron_warnings
+)
+add_test(NAME flow_parse COMMAND test_flow_parse)
+
+add_executable(test_sigproc unit/test_sigproc.cpp)
+target_include_directories(test_sigproc PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
+target_link_libraries(test_sigproc PRIVATE
+    phasotron::io
+    phasotron_warnings
+)
+add_test(NAME sigproc COMMAND test_sigproc)

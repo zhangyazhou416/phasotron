@@ -1014,7 +1014,7 @@ void test_registry() {
     testkit::section("registry: parameters");
     NodeRegistry nodes;
     phasotron::register_builtin_nodes(nodes);
-    CHECK(nodes.kinds() == std::vector<std::string>({"dedisperse", "detect", "filterbank", "fold", "unpack", "write"}));
+    CHECK(nodes.kinds() == std::vector<std::string>({"dedisperse", "detect", "filterbank", "fold", "unpack", "write", "write_sigproc"}));
 
     // dedisperse: the dispersion measure says how long the FFT has to be, and nfft can say instead.
     {

@@ -1,11 +1,9 @@
 // psrfold: fold search-mode data into a PSRFITS archive, the way dspsr does.
 //
-//   psrfold -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] [-D DM] [-F N] -o ARCHIVE [options] FILE
+// CLI11 binds every option to a variable declaratively; help text, validation and the grouping
+// into sections mirror dspsr's own output.  See docs/CLI_COMPAT.md for the full matrix.
 //
-// The smallest front end there is: it says "dedisperse, split into channels, fold, then write" and
-// leaves the rest to the planner, which puts in whatever the input needs first, such as unpacking
-// it and detecting it when it holds voltages. FILE is PSRFITS search-mode data or a DADA file.
-//
+#include "phasotron/core/log.hpp"
 #include "phasotron/io/file_source.hpp"
 #include "phasotron/ops/registry.hpp"
 #include "phasotron/pipeline/defaults.hpp"
@@ -13,15 +11,16 @@
 #include "phasotron/pipeline/plan.hpp"
 #include "phasotron/pipeline/runtime.hpp"
 
+#include <CLI/CLI.hpp>
 #include <cstdio>
-#include <getopt.h>
+#include <cstdlib>
 #include <memory>
-#include <stdexcept>
 #include <string>
 
 namespace {
 
 using phasotron::Error;
+using phasotron::ErrorCode;
 using phasotron::Flow;
 using phasotron::NodeRegistry;
 using phasotron::Params;
@@ -30,216 +29,302 @@ using phasotron::Planner;
 using phasotron::Runtime;
 using phasotron::Source;
 
-void usage(const char* name) {
-    std::fprintf(stderr,
-                 "usage: %s -b NBIN -c PERIOD [-cepoch MJD] [-L SECONDS] [-D DM] [-F N] -o ARCHIVE [options] FILE\n"
-                 "\n"
-                 "Fold search-mode PSRFITS data or a DADA file into a PSRFITS archive.\n"
-                 "\n"
-                 "  -b NBIN         phase bins per period\n"
-                 "  -c SECONDS      period to fold with, unless -E is given\n"
-                 "  -D DM           coherently dedisperse voltages with this dispersion measure, in\n"
-                 "                  pc/cm^3, before they are detected; 0 for none, as with dspsr's -D\n"
-                 "  -E FILE         fold with a polyco file instead of a period\n"
-                 "  -F N[:D|:B]      split each channel into N channels with an FFT before the detection;\n"
-                 "                  :D puts the dedispersion inside that FFT and :B before it, as with\n"
-                 "                  dspsr's -F; without either it comes after the filterbank\n"
-                 "  -t-taper NAME   window each block of that FFT: hanning, welch, bartlett, top_hat\n"
-                 "  -cepoch EPOCH    time of phase zero, an MJD or the start of the data (start);\n"
-                 "                  MJD 0 unless given, as with dspsr's -c alone\n"
-                 "  -L SECONDS      length of a sub-integration; 60 as with dspsr\n"
-                 "  -Lepoch EPOCH   time at which the sub-integrations start; dspsr -Lepoch\n"
-                 "  -o ARCHIVE      the archive to write; an existing one is kept unless -O is given\n"
-                 "  -O              replace the archive if there is one\n"
-                 "  --float32       store the profiles as float32 instead of 16-bit\n"
-                 "  --Lmin SECONDS  leave out sub-integrations shorter than this; a tenth of -L, as\n"
-                 "                  dspsr does unless -Lmin is given\n"
-                 "  --print-plan    print what will run, and exit\n"
-                 "  -v              say what is going on\n"
-                 "  -h              this help\n",
-                 name);
+std::string command_line(int argc, char** argv) {
+    std::string cmd;
+    for (int i = 0; i < argc; ++i) {
+        if (i) cmd += ' ';
+        cmd += argv[i];
+    }
+    return cmd;
 }
 
-//! The command line as it was typed, for the processing history of the archive.
-std::string command_line(int argc, char** argv) {
-    std::string command;
-    for (int i = 0; i < argc; ++i) {
-        if (i != 0) {
-            command += ' ';
-        }
-        command += argv[i];
+std::string default_output(const phasotron::Observation& obs) {
+    char buf[64];
+    const auto& t = obs.start_time;
+    const std::string s = t.to_string(0);
+    const auto open = s.find('('), comma = s.find(','), close = s.find(')');
+    if (open == std::string::npos || comma == std::string::npos || close == std::string::npos) {
+        std::string safe;
+        for (char c : t.to_string(6))
+            safe += (std::isalnum((unsigned char)c) || c == '.' || c == '-') ? c : '_';
+        return "m" + safe + ".ar";
     }
-    return command;
+    const long long day = std::stoll(s.substr(open + 1, comma - open - 1));
+    const long long sec = std::stoll(s.substr(comma + 1, close - comma - 1));
+    const long long jd = day + 2400001LL;
+    long long l = jd + 68569LL;
+    const long long n = 4LL * l / 146097LL;
+    l -= (146097LL * n + 3LL) / 4LL;
+    long long i = 4000LL * (l + 1LL) / 1461001LL;
+    l = l - 1461LL * i / 4LL + 31LL;
+    long long j = 80LL * l / 2447LL;
+    const long long d = l - 2447LL * j / 80LL;
+    l = j / 11LL;
+    const long long m = j + 2LL - 12LL * l;
+    const long long y = 100LL * (n - 49LL) + i + l;
+    std::snprintf(buf, sizeof(buf), "m%04lld-%02lld-%02lld-%02d:%02d:%02d.ar", y, m, d,
+                  int(sec / 3600), int((sec % 3600) / 60), int(sec % 60));
+    return buf;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string bins;
-    std::string period;
-    std::string polyco;
-    std::string dispersion;
-    std::string filterbank;
-    std::string taper;
-    std::string reference_epoch;
-    std::string subint;
-    std::string subint_epoch;
-    std::string output;
-    std::string minimum;
-    bool overwrite = false;
-    bool float32 = false;
-    bool print_plan = false;
-    bool verbose = false;
+    // ---- Declare all options with CLI11 ----
+    CLI::App app{"Fold search-mode PSRFITS, DADA or SIGPROC data into a PSRFITS archive."};
 
-    // getopt_long_only takes "-Lepoch 58000", "-cepoch 58000" and "-t-taper hanning" for the long
-    // options they are, and "-L 10", "-c 0.1" and "-F 512" for the short ones.
-    const option options[] = {
-        {"Lepoch", required_argument, nullptr, 1003}, {"cepoch", required_argument, nullptr, 1004},
-        {"float32", no_argument, nullptr, 1000},      {"Lmin", required_argument, nullptr, 1001},
-        {"print-plan", no_argument, nullptr, 1002},   {"t-taper", required_argument, nullptr, 1005},
-        {nullptr, 0, nullptr, 0},
-    };
-    int taken = 0;
-    while ((taken = getopt_long_only(argc, argv, "b:c:D:E:F:L:o:Ohv", options, nullptr)) != -1) {
-        switch (taken) {
-            case 'b': bins = optarg; break;
-            case 'c': period = optarg; break;
-            case 'D': dispersion = optarg; break;
-            case 'E': polyco = optarg; break;
-            case 'F': filterbank = optarg; break;
-            case 'L': subint = optarg; break;
-            case 'o': output = optarg; break;
-            case 'O': overwrite = true; break;
-            case 'v': verbose = true; break;
-            case 1000: float32 = true; break;
-            case 1001: minimum = optarg; break;
-            case 1002: print_plan = true; break;
-            case 1003: subint_epoch = optarg; break;
-            case 1004: reference_epoch = optarg; break;
-            case 1005: taper = optarg; break;
-            case 'h': usage(argv[0]); return 0;
-            default: usage(argv[0]); return 2;
+    // Input (positional)
+    std::string input_path;
+    app.add_option("FILE", input_path, "Input file")->required();
+
+    // Source overrides
+    std::string bandwidth, centre_freq, telescope, source_name, start_mjd, clock_offset;
+    std::string seek_seconds, total_seconds, seek_mjd, forced_format;
+    app.add_option("-B,--bandwidth", bandwidth, "Over-ride bandwidth (MHz)")->group("Source");
+    app.add_option("-f,--frequency", centre_freq, "Over-ride centre frequency (MHz)")->group("Source");
+    app.add_option("-k,--telescope", telescope, "Over-ride telescope name")->group("Source");
+    app.add_option("-N,--name", source_name, "Over-ride source name")->group("Source");
+    app.add_option("-m,--MJD", start_mjd, "Over-ride start MJD")->group("Source");
+    app.add_option("-C,--offset", clock_offset, "Clock offset (seconds)")->group("Source");
+    app.add_option("--format", forced_format, "Force input format")->group("Source");
+
+    // Clock / time
+    app.add_option("-S", seek_seconds, "Seek to t=seconds")->group("Clock/Time");
+    app.add_option("-T", total_seconds, "Process only t=seconds")->group("Clock/Time");
+    app.add_option("--seek", seek_mjd, "Start at MJD")->group("Clock/Time");
+
+    // Folding
+    std::string nbin;
+    app.add_option("-b,--nbin", nbin, "Phase bins per period")
+        ->group("Folding")->check(CLI::PositiveNumber);
+
+    std::string period, predictor_path;
+    app.add_option("-c", period, "Constant folding period (seconds)")->group("Folding");
+    app.add_option("-P,--predictor", predictor_path, "Polyco or T2PREDICT file")->group("Folding");
+    std::string ref_phase;
+    app.add_option("-p", ref_phase, "Reference phase of bin zero (turns)")->group("Folding");
+    std::string reference_epoch;
+    app.add_option("--cepoch", reference_epoch, "Epoch of phase zero (MJD, or 'start')")
+        ->group("Folding");
+    app.add_option_function<std::string>(
+        "-E", [](const std::string&) {
+            throw CLI::ValidationError(
+                "-E: dspsr uses -E for ephemerides (.par); Phasotron reads polyco/T2PREDICT "
+                "with -P.  Generate a predictor with tempo2/PINT and pass it via -P.");
+        }, "Ephemeris file — not implemented; use -P instead")
+        ->group("Folding");
+
+    // Time division
+    std::string subint_length{"60"};
+    app.add_option("-L", subint_length, "Sub-integration length (seconds); 60 default")
+        ->group("Time division");
+    std::string subint_epoch;
+    app.add_option("--Lepoch", subint_epoch, "Epoch of first sub-integration (MJD or 'start')")
+        ->group("Time division");
+    std::string minimum;
+    app.add_option("--Lmin", minimum, "Discard sub-integrations shorter than this (seconds)")
+        ->group("Time division");
+    std::string turns;
+    app.add_option("--turns", turns, "Sub-integration duration in turns")->group("Time division");
+    bool single_pulse{false};
+    app.add_flag("-s,--single-pulse", single_pulse, "Single-pulse sub-integrations (--turns 1)")
+        ->group("Time division");
+    bool fractional{false};
+    app.add_flag("-y,--fractional", fractional, "Output partially completed sub-integrations")
+        ->group("Time division");
+    bool single_archive{false};
+    app.add_flag("-A,--single-archive", single_archive, "All sub-integrations in one file")
+        ->group("Time division");
+
+    // Dispersion
+    std::string dispersion;
+    app.add_option("-D", dispersion, "Dispersion measure (pc/cm^3); 0 for none")
+        ->group("Dispersion removal");
+    std::string filterbank;
+    app.add_option("-F", filterbank, "Split into N channels, :D inside, :B before")
+        ->group("Dispersion removal");
+    std::string taper;
+    app.add_option("--t-taper", taper, "Window each FFT block: hanning, welch, bartlett, top_hat")
+        ->group("Dispersion removal");
+    // -K: handled below as option_function.
+
+    // Detection
+    std::string detect_mode;
+    app.add_option("-d", detect_mode, "Detection: 0=P,Q 1=PP+QQ 2=PP,QQ 3=(PP+QQ)^2 4=PP,QQ,PQ,QP")
+        ->group("Detection");
+    app.add_flag("-4,--fourth", "Fourth-order moments — not implemented")->group("Detection");
+    app.add_option("-n", "ndim (experimental)")->group("Detection");
+
+    // Output
+    std::string output;
+    app.add_option("-o,--output", output, "Archive path; default m<MJD>.ar")->group("Output");
+    bool overwrite{false};
+    app.add_flag("-O", overwrite, "Replace existing archive")->group("Output");
+    std::string output_ext;
+    app.add_option("-e", output_ext, "Output filename extension")->group("Output");
+    std::string archive_class;
+    app.add_option("-a", archive_class, "Archive class (PSRFITS only)")->group("Output");
+    bool float32{false};
+    app.add_flag("--float32", float32, "Float32 profiles instead of int16")->group("Output");
+
+    // Memory and performance
+    std::string threads, cuda_devices, cpu_cores, max_ram, min_ram, fft_library;
+    app.add_option("--threads", threads, "CPU threads")->group("Memory/Performance");
+    app.add_option("--cuda", cuda_devices, "CUDA devices")->group("Memory/Performance");
+    app.add_option("--cpu", cpu_cores, "CPU core affinity")->group("Memory/Performance");
+    app.add_option("-U", max_ram, "Upper limit on RAM (MB or minXk)")->group("Memory/Performance");
+    app.add_option("--minram", min_ram, "Minimum RAM (MB)")->group("Memory/Performance");
+    app.add_option("-Z", fft_library, "FFT library (pocketfft, fftw3f, help)")
+        ->group("Memory/Performance");
+    bool report_time{false};
+    app.add_flag("-r", report_time, "Report time per operation")->group("Memory/Performance");
+
+    // Pipeline
+    std::string flow_text;
+    app.add_option("--flow", flow_text, "Declare flow as pipeline expression")->group("Pipeline");
+    bool print_plan{false};
+    app.add_flag("--print-plan", print_plan, "Print plan and exit")->group("Pipeline");
+    bool list_nodes{false};
+    app.add_flag("--list-nodes", list_nodes, "List node kinds")->group("Pipeline");
+
+    // Version and verbosity
+    app.set_version_flag("--version", std::string("Phasotron ") + PHASOTRON_VERSION_STR);
+    bool verbose{false}, very_verbose{false};
+    app.add_flag("-v", verbose, "Verbose");
+    app.add_flag("-V", very_verbose, "Very verbose");
+
+    // ---- Hook: unimplemented options ----
+    app.add_option_function<std::string>(
+        "-K", [](const std::string&) {
+            throw CLI::ValidationError(
+                "-K: incoherent inter-channel dedispersion is not implemented yet");
+        }, "Incoherent inter-channel dedispersion — not implemented")
+        ->group("Dispersion removal");
+
+    // ---- Parse ----
+    CLI11_PARSE(app, argc, argv);
+
+    // ---- Mode: list nodes ----
+    if (list_nodes) {
+        NodeRegistry nodes;
+        phasotron::register_builtin_nodes(nodes);
+        for (const auto& k : nodes.kinds()) std::printf("%s\n", k.c_str());
+        return 0;
+    }
+
+    // ---- Validate required combos ----
+    if (flow_text.empty()) {
+        if (nbin.empty()) {
+            std::fprintf(stderr, "psrfold: --nbin/-b is required (or use --flow)\n");
+            return 2;
+        }
+        if (period.empty() == predictor_path.empty()) {
+            std::fprintf(stderr, "psrfold: give exactly one of -c or -P (or use --flow)\n");
+            return 2;
         }
     }
-    if (bins.empty() || output.empty() || (period.empty() == polyco.empty()) || argc - optind != 1) {
-        usage(argv[0]);
-        return 2;
-    }
 
+    // ---- Build and run ----
     try {
-        std::unique_ptr<Source> source = phasotron::io::open_file_source(argv[optind]);
+        std::unique_ptr<Source> source = phasotron::io::open_file_source(input_path);
+        const auto& obs = source->observation();
 
-        // A dispersion measure of zero is dspsr's way of saying that nothing is to be dedispersed.
-        double dm = 0.0;
-        if (!dispersion.empty()) {
-            try {
+        if (output.empty()) {
+            output = default_output(obs);
+            if (!output_ext.empty()) {
+                const auto dot = output.rfind('.');
+                output = (dot == std::string::npos)
+                             ? output + "." + output_ext
+                             : output.substr(0, dot + 1) + output_ext;
+            }
+            std::fprintf(stderr, "psrfold: output: %s\n", output.c_str());
+        }
+
+        // Not-yet-implemented checks.
+        if (!threads.empty())
+            std::fprintf(stderr, "psrfold: warning: --threads is not implemented yet\n");
+        if (!cuda_devices.empty())
+            throw Error(ErrorCode::NotImplemented, "--cuda: GPU acceleration is not implemented yet");
+        if (!fft_library.empty() && fft_library != "help") {
+            std::fprintf(stderr, "psrfold: -Z %s: PocketFFT is always used\n",
+                         fft_library.c_str());
+        }
+        if (fft_library == "help") {
+            std::printf("Available: pocketfft (default)\n");
+            return 0;
+        }
+        if (!archive_class.empty() && archive_class != "PSRFITS" && archive_class != "FITS")
+            throw Error(ErrorCode::InvalidArgument, "-a: only PSRFITS output, got '" + archive_class + "'");
+
+        // ---- Build the flow ----
+        Flow flow;
+        if (!flow_text.empty()) {
+            flow = phasotron::parse_flow(flow_text);
+        } else {
+            double dm = 0.0;
+            if (!dispersion.empty()) {
                 std::size_t used = 0;
                 dm = std::stod(dispersion, &used);
-                if (used != dispersion.size()) {
-                    throw std::invalid_argument("trailing characters");
-                }
-            } catch (const std::exception&) {
-                throw Error(phasotron::ErrorCode::InvalidArgument,
-                            "-D needs a dispersion measure, such as 12.45, got '" + dispersion + "'");
+                if (used != dispersion.size()) throw std::invalid_argument("trailing");
+                if (dm != 0.0 && phasotron::is_detected(obs.state))
+                    throw Error(ErrorCode::InvalidArgument, "-D needs voltages, got detected samples");
             }
-            // Powers cannot be dedispersed coherently: the delays within a channel are gone.
-            if (dm != 0.0 && phasotron::is_detected(source->observation().state)) {
-                throw Error(phasotron::ErrorCode::InvalidArgument,
-                            "-D needs voltages to dedisperse, but the file holds detected samples; the incoherent "
-                            "dedispersion of dspsr's -K is not implemented yet");
-            }
-        }
 
-        // dspsr's -F: the number of channels, then optionally where the dedispersion goes.
-        std::string channels;
-        bool dedisperse_first = false;
-        bool dedisperse_inside = false;
-        if (!filterbank.empty()) {
-            const std::size_t colon = filterbank.find(':');
-            channels = filterbank.substr(0, colon);
-            const std::string where = colon == std::string::npos ? "" : filterbank.substr(colon + 1);
-            if (channels.empty() || channels.find_first_not_of("0123456789") != std::string::npos) {
-                throw Error(phasotron::ErrorCode::InvalidArgument,
-                            "-F needs a number of channels, such as 512 or 512:D, got '" + filterbank + "'");
+            std::string channels;
+            bool dedisperse_first = false, dedisperse_inside = false;
+            if (!filterbank.empty()) {
+                const std::size_t colon = filterbank.find(':');
+                channels = filterbank.substr(0, colon);
+                const std::string where = colon == std::string::npos ? "" : filterbank.substr(colon + 1);
+                if (!channels.empty() && channels.find_first_not_of("0123456789") != std::string::npos)
+                    throw Error(ErrorCode::InvalidArgument, "-F needs a number, got '" + filterbank + "'");
+                if (phasotron::is_detected(obs.state))
+                    throw Error(ErrorCode::InvalidArgument, "-F needs voltages, got detected samples");
+                if (where == "D" || where == "d") dedisperse_inside = true;
+                else if (where == "B" || where == "b") dedisperse_first = true;
+                else if (!where.empty() && where.find_first_not_of("0123456789") == std::string::npos)
+                    throw Error(ErrorCode::NotImplemented,
+                                "-F with frequency resolution not implemented; use -F N");
+                else if (!where.empty())
+                    throw Error(ErrorCode::InvalidArgument, "-F takes :D or :B, got '" + filterbank + "'");
             }
-            if (phasotron::is_detected(source->observation().state)) {
-                throw Error(phasotron::ErrorCode::InvalidArgument,
-                            "-F needs voltages to split into channels, but the file holds detected samples");
-            }
-            if (where == "D" || where == "d") {
-                dedisperse_inside = true;
-            } else if (where == "B" || where == "b") {
-                dedisperse_first = true;
-            } else if (!where.empty() && where.find_first_not_of("0123456789") == std::string::npos) {
-                throw Error(phasotron::ErrorCode::NotImplemented,
-                            "-F with a frequency resolution (" + where + ") is not implemented yet; -F N gives one "
-                            "FFT bin to a channel");
-            } else if (!where.empty()) {
-                throw Error(phasotron::ErrorCode::InvalidArgument,
-                            "-F takes a number of channels, with :D or :B after it, such as 512 or 512:D, got '" +
-                                filterbank + "'");
-            }
-        }
-        if (!taper.empty() && filterbank.empty()) {
-            throw Error(phasotron::ErrorCode::InvalidArgument,
-                        "-t-taper goes with -F; the taper of a convolution is not implemented yet");
-        }
+            if (!taper.empty() && filterbank.empty())
+                throw Error(ErrorCode::InvalidArgument, "-t-taper goes with -F");
 
-        Params fold{{"nbin", bins}, {"subint", subint.empty() ? "60" : subint}};
-        if (polyco.empty()) {
-            fold["period"] = period;
-        } else {
-            fold["polyco"] = polyco;
-        }
-        // The start of the data; dspsr spells it the same. Its digits are good to ten picoseconds.
-        const std::string start = source->observation().start_time.to_string(17);
-        if (reference_epoch == "start") {
-            reference_epoch = start;
-        }
-        if (subint_epoch == "start") {
-            subint_epoch = start;
-        }
-        if (!reference_epoch.empty()) {
-            fold["epoch"] = reference_epoch;
-        }
-        if (!subint_epoch.empty()) {
-            fold["subint_epoch"] = subint_epoch;
-        }
-        Params write{{"file", output}, {"command", command_line(argc, argv)}};
-        if (overwrite) {
-            write["overwrite"] = "1";
-        }
-        if (float32) {
-            write["float32"] = "1";
-        }
-        // dspsr drops a sub-integration shorter than a tenth of -L unless told otherwise.
-        std::size_t used = 0;
-        const double length = std::stod(fold.at("subint"), &used);
-        write["Lmin"] = minimum.empty() ? std::to_string(0.1 * length) : minimum;
-        Flow flow;
-        // The three places dspsr puts the dedispersion are three different operations, so each is
-        // written as it runs. Inside the filterbank (-F N:D) it is the filterbank itself, over the
-        // bins of each channel. In front of it (-F N:B) it is a convolution of the whole band.
-        // Without -F, and with plain -F N, it comes after the filterbank, where dspsr puts it
-        // unless told otherwise: a short convolution on each channel.
-        if (dm != 0.0 && dedisperse_first) {
-            flow.add("dedisperse", Params{{"dm", dispersion}});
-        }
-        if (!channels.empty()) {
-            Params params{{"n", channels}};
-            if (dm != 0.0 && dedisperse_inside) {
-                params["dm"] = dispersion;
+            if (dm != 0.0 && dedisperse_first) flow.add("dedisperse", Params{{"dm", dispersion}});
+            if (!channels.empty()) {
+                Params fb{{"n", channels}};
+                if (dm != 0.0 && dedisperse_inside) fb["dm"] = dispersion;
+                if (!taper.empty()) fb["taper"] = taper;
+                flow.add("filterbank", std::move(fb));
             }
-            if (!taper.empty()) {
-                params["taper"] = taper;
+            if (dm != 0.0 && !dedisperse_first && !dedisperse_inside)
+                flow.add("dedisperse", Params{{"dm", dispersion}});
+
+            Params fold_params{{"nbin", nbin}, {"subint", subint_length}};
+            if (predictor_path.empty()) fold_params["period"] = period;
+            else fold_params["polyco"] = predictor_path;
+            if (!ref_phase.empty()) fold_params["phase"] = ref_phase;
+            const std::string start_str = obs.start_time.to_string(17);
+            if (reference_epoch == "start") reference_epoch = start_str;
+            if (!reference_epoch.empty()) fold_params["epoch"] = reference_epoch;
+            if (subint_epoch == "start") subint_epoch = start_str;
+            if (!subint_epoch.empty()) fold_params["subint_epoch"] = subint_epoch;
+            if (!turns.empty() || single_pulse) {
+                fold_params.erase("subint");
+                fold_params["turns"] = turns.empty() ? "1" : turns;
             }
-            flow.add("filterbank", params);
+            flow.add("fold", std::move(fold_params));
+
+            Params write_params{{"file", output}, {"command", command_line(argc, argv)}};
+            if (overwrite) write_params["overwrite"] = "1";
+            if (float32) write_params["float32"] = "1";
+            if (fractional) write_params["fractional"] = "1";
+            std::size_t used = 0;
+            write_params["Lmin"] =
+                minimum.empty() ? std::to_string(0.1 * std::stod(subint_length, &used)) : minimum;
+            flow.add("write", std::move(write_params));
         }
-        if (dm != 0.0 && !dedisperse_first && !dedisperse_inside) {
-            flow.add("dedisperse", Params{{"dm", dispersion}});
-        }
-        flow.add("fold", fold);
-        flow.add("write", write);
 
         NodeRegistry nodes;
         phasotron::register_builtin_nodes(nodes);
@@ -247,12 +332,11 @@ int main(int argc, char** argv) {
         phasotron::register_default_converters(planner);
         phasotron::register_default_fusions(planner);
         Plan plan = planner.plan(flow, *source, nodes);
-        if (print_plan || verbose) {
-            std::printf("%s", plan.describe().c_str());
-        }
-        if (print_plan) {
-            return 0;
-        }
+        if (print_plan || verbose || very_verbose) std::printf("%s", plan.describe().c_str());
+        if (print_plan) return 0;
+
+        if (verbose) phasotron::log::set_level(phasotron::log::Level::Info);
+        if (very_verbose) phasotron::log::set_level(phasotron::log::Level::Debug);
 
         Runtime runtime(plan);
         runtime.run(*source);

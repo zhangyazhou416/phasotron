@@ -9,6 +9,8 @@ set(PHASOTRON_IO_SOURCES
     fits.cpp
     psrfits_archive.cpp
     psrfits_search.cpp
+    sigproc_file.cpp
+    sigproc_writer.cpp
 )
 
 add_library(phasotron_io ${PHASOTRON_IO_SOURCES})

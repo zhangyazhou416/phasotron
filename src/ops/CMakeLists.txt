@@ -11,6 +11,7 @@ set(PHASOTRON_OPS_SOURCES
     response.cpp
     unpack.cpp
     write.cpp
+    write_sigproc.cpp
 )
 
 add_library(phasotron_ops ${PHASOTRON_OPS_SOURCES})

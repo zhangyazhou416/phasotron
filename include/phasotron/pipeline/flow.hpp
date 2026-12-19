@@ -44,4 +44,13 @@ private:
 //! "key=value" entries joined with ", ".
 std::string to_string(const Params& params);
 
+//! Parse a flow from its canonical text form.  The syntax is the one to_string()
+//! produces: a chain of nodes joined by " | ", each optionally with "(key=val,...)"
+//! parameters, and braces "{ a ; b }" for fan-out.  Whitespace around keywords,
+//! operators and parentheses is ignored; values are not trimmed so that file paths
+//! with spaces work when quoted.
+//!
+//! Throws Error(InvalidArgument) naming the offending position for any syntax error.
+Flow parse_flow(std::string text);
+
 } // namespace phasotron

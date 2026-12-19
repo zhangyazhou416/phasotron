@@ -74,6 +74,19 @@ message(STATUS "Phasotron: CFITSIO include: ${CFITSIO_INCLUDE_DIR}")
 message(STATUS "Phasotron: CFITSIO library: ${CFITSIO_LIBRARY}")
 
 # ---------------------------------------------------------------------------
+# CLI11 (command-line parsing for apps; header-only, BSD-3)
+# ---------------------------------------------------------------------------
+if(NOT EXISTS "${PHASOTRON_THIRD_PARTY_DIR}/cli11/include/CLI/CLI.hpp")
+    message(FATAL_ERROR
+        "Phasotron bundles CLI11 in third_party/cli11; restore it from the Phasar tree or fetch it.")
+endif()
+add_library(phasotron_cli11 INTERFACE)
+target_include_directories(phasotron_cli11 SYSTEM INTERFACE
+    $<BUILD_INTERFACE:${PHASOTRON_THIRD_PARTY_DIR}/cli11/include>
+)
+message(STATUS "Phasotron: using offline vendored CLI11 (third_party/cli11)")
+
+# ---------------------------------------------------------------------------
 # FFT (the convolution and the filterbank in the L3 operations layer)
 #   Default: the header-only PocketFFT in third_party/, included by src/ops/fft.cpp alone and
 #   compiled without its threading, because Phasotron runs jobs in parallel, not the inside of

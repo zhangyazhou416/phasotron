@@ -7,6 +7,7 @@
 #include "phasotron/ops/response.hpp"
 #include "phasotron/ops/unpack.hpp"
 #include "phasotron/ops/write.hpp"
+#include "phasotron/ops/write_sigproc.hpp"
 #include "phasotron/predict/polyco.hpp"
 
 #include <cmath>
@@ -111,6 +112,11 @@ void register_builtin_nodes(NodeRegistry& registry) {
             options.minimum_seconds = require_double(params, "Lmin", id);
         }
         return std::unique_ptr<Node>(new WriteArchive(std::move(options), id));
+    });
+    registry.add("write_sigproc", [](const Params& params, const std::string& id) {
+        const int nbits = params.count("nbits") != 0 ? static_cast<int>(require_uint(params, "nbits", id)) : 8;
+        return std::unique_ptr<Node>(new WriteSigProc(
+            option(params, "file", ""), nbits, option(params, "command", ""), id));
     });
 }
 
