@@ -147,9 +147,16 @@ psrfold -b NBIN [-c PERIOD | -P PREDICTOR] [-o ARCHIVE] [options] FILE
 | Option | Description |
 |--------|-------------|
 | `-D DM` | Coherent dispersion measure (pc/cm³); 0 for none |
-| `-K` | Remove inter-channel dispersion delays (incoherent) |
+| `-K` | Remove inter-channel dispersion delays (incoherent); automatic with `-F` and `-D` |
 | `-F N[:D\|:B]` | Split into N channels; :D = inside filterbank, :B = before |
 | `--t-taper NAME` | Window function: hanning, welch, bartlett, top_hat |
+
+With `-F N:D -D DM` the filterbank response corrects only the phase within each channel,
+as in dspsr.  psrfold adds the inter-channel sample delays automatically in that case (and
+when a filterbank is followed by `-D`); giving `-K` explicitly is accepted and does not add
+them twice.  For a long integration with a binary pulsar, also supply an accurate period
+(enough digits for the integration length) or a predictor via `-P`, otherwise the pulse
+smears in phase.
 
 ### Sub-integration
 

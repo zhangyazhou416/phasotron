@@ -105,6 +105,9 @@ Contract Filterbank::contract(const SignalType& in, Observation& meta) const {
     }
     const std::uint64_t split = static_cast<std::uint64_t>(nchan_ / in.nchan);
     const double rate = meta.rate_hz * static_cast<double>(in.rate.p) / static_cast<double>(in.rate.q);
+    // Real (Nyquist) input needs twice as many input samples per block: dspsr's forward
+    // transform is a real-to-complex FFT of length 2 * split * nfft.
+    const std::uint64_t factor = nyquist ? 2 : 1;
 
     // How far the responses spread over the channels the block is split into, at their rate. They
     // act on the band as a whole, whichever channel of the input a block is cut from.
@@ -114,7 +117,8 @@ Contract Filterbank::contract(const SignalType& in, Observation& meta) const {
         Observation band = meta;
         band.frequencies_mhz.clear();
         for (const auto& response : responses_) {
-            const Impulse part = response->impulse(band, nchan_, rate / static_cast<double>(split));
+            const Impulse part =
+                response->impulse(band, nchan_, rate / static_cast<double>(split * factor));
             impulse_.before += part.before;
             impulse_.after += part.after;
             if (response->nfft() != 0 && response->nfft() != fixed) {
@@ -139,7 +143,7 @@ Contract Filterbank::contract(const SignalType& in, Observation& meta) const {
                     id_ + ": nfft=" + std::to_string(nfft_) + " is longer than the " +
                         std::to_string(detail::kMaxFft) + " supported");
     }
-    const std::uint64_t block = split * nfft_;
+    const std::uint64_t block = factor * split * nfft_;
     if (block > detail::kMaxFft) {
         throw Error(ErrorCode::InvalidArgument,
                     id_ + ": " + std::to_string(split) + " channels for each input channel, of " +
@@ -195,14 +199,17 @@ Contract Filterbank::contract(const SignalType& in, Observation& meta) const {
     }
 
     const std::uint64_t kept = nfft_ - impulse_.total();
-    const std::uint64_t stride = block - impulse_.total() * split;
+    const std::uint64_t stride = block - factor * impulse_.total() * split;
     // Without a response a block needs no more than its own samples, so the blocks are the blocks
     // of outputs and the output is not delayed.
     const std::uint64_t back = segments_back(kept, impulse_.total());
     Contract contract;
     contract.out = in;
     // Nyquist real input → complex (analytic) output, two values per sample.
-    if (nyquist) contract.out.ndim = 2;
+    if (nyquist) {
+        contract.out.ndim = 2;
+        meta.state = SignalState::Analytic;
+    }
     contract.out.nchan = nchan_;
     contract.ratio = make_rational(kept, stride);
     contract.out.rate = in.rate * contract.ratio;
@@ -221,11 +228,13 @@ void Filterbank::process(const Signal& in, Signal& out) {
     const std::int64_t count = static_cast<std::int64_t>(in.window.size());
     const std::int64_t outputs = static_cast<std::int64_t>(out.window.size());
     const std::int64_t split = static_cast<std::int64_t>(nchan_ / in.type.nchan);
+    const bool nyquist = in.type.ndim == 1;
+    const std::int64_t factor = nyquist ? 2 : 1;
     const std::int64_t nfft = static_cast<std::int64_t>(nfft_);
-    const std::int64_t block = split * nfft;
+    const std::int64_t block = factor * split * nfft;
     const std::int64_t spread = static_cast<std::int64_t>(impulse_.total());
     const std::int64_t kept = nfft - spread;
-    const std::int64_t stride = block - spread * split;
+    const std::int64_t stride = block - factor * spread * split;
     const std::int64_t back = static_cast<std::int64_t>(segments_back(kept, impulse_.total()));
     const std::int64_t half = (split + 1) / 2;
     const std::int64_t in_stride = static_cast<std::int64_t>(in.sample_stride());
@@ -252,16 +261,30 @@ void Filterbank::process(const Signal& in, Signal& out) {
             // `back` steps before it; sample `after` on of a channel is the linear convolution
             // there.
             for (std::int64_t first = 0; first < outputs; first += kept) {
-                const std::int64_t start = first * split - back * stride;
+                const std::int64_t start = first * split * factor - back * stride;
                 // What lies before the start of the stream or past its end is made zero.
                 const std::int64_t have = std::min(block, count - start);
-                gather(in.sample(start, chan, pol), in_stride, segment.data(), have);
-                std::fill(segment.begin() + 2 * static_cast<std::size_t>(have), segment.end(), 0.0f);
-                for (std::size_t i = 0; i < window_.size(); ++i) {
-                    segment[2 * i] *= window_[i];
-                    segment[2 * i + 1] *= window_[i];
+                if (nyquist) {
+                    // Real input: gather `have` real samples, zero-pad to the FFT length and
+                    // transform with a real-to-complex FFT (dspsr's frc1d of length 2*split*nfft).
+                    const float* src = in.sample(start, chan, pol);
+                    for (std::int64_t i = 0; i < have; ++i) {
+                        segment[i] = src[i * in_stride];
+                    }
+                    std::fill(segment.begin() + have, segment.begin() + block, 0.0f);
+                    for (std::size_t i = 0; i < window_.size(); ++i) {
+                        segment[i] *= window_[i];
+                    }
+                    fft::real_to_complex(segment.data(), spectrum.data(), length);
+                } else {
+                    gather(in.sample(start, chan, pol), in_stride, segment.data(), have);
+                    std::fill(segment.begin() + 2 * static_cast<std::size_t>(have), segment.end(), 0.0f);
+                    for (std::size_t i = 0; i < window_.size(); ++i) {
+                        segment[2 * i] *= window_[i];
+                        segment[2 * i + 1] *= window_[i];
+                    }
+                    fft::complex_to_complex(segment.data(), spectrum.data(), length);
                 }
-                fft::complex_to_complex(segment.data(), spectrum.data(), length);
 
                 // The outputs of a block are worth as much as its segment: nothing when it lies
                 // not wholly in the stream, otherwise the least of its samples.
@@ -271,7 +294,11 @@ void Filterbank::process(const Signal& in, Signal& out) {
                 }
                 const std::int64_t made = std::min(kept, outputs - first);
                 for (std::int64_t s = 0; s < split; ++s) {
-                    float* values = spectrum.data() + 2 * static_cast<std::size_t>(((s + half) % split) * nfft);
+                    // Complex input: channel s takes the FFT bin group ((s + half) % split).
+                    // Nyquist input: the real-to-complex FFT runs from one edge of the band to the
+                    // other, so channel s takes consecutive groups s*nfft.
+                    const std::int64_t group = nyquist ? s : ((s + half) % split);
+                    float* values = spectrum.data() + 2 * static_cast<std::size_t>(group * nfft);
                     const int channel_index = first_channel + static_cast<int>(s);
                     if (!kernel_.empty()) {
                         multiply(values, kernel_.data() + 2 * static_cast<std::size_t>(channel_index) * bins, nfft);

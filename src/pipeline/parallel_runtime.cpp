@@ -114,12 +114,14 @@ void ParallelRuntime::run(const std::string& source_path) {
     };
     std::vector<SubintResult> all;
 
+    Fold* model_fold = nullptr;
     for (auto& worker : workers) {
         if (!worker.plan) continue;
         for (auto& stage : worker.plan->stages()) {
             if (!stage.reduce) continue;
             auto* fold = dynamic_cast<Fold*>(stage.node.get());
             if (!fold) continue;
+            model_fold = fold;
             for (const auto& profiles : fold->results()) {
                 all.push_back({profiles, &stage.out_observation});
             }
@@ -131,6 +133,41 @@ void ParallelRuntime::run(const std::string& source_path) {
               [](const SubintResult& a, const SubintResult& b) {
                   return a.profiles.meta.start_time < b.profiles.meta.start_time;
               });
+
+    // Pieces of one sub-integration that fell into different workers carry the same division
+    // number and are adjacent in time.  Add their sums and hit counts and restamp the merged
+    // sub-integration; this restores the single-thread sub-integration boundaries.
+    std::vector<SubintResult> merged;
+    constexpr double kMergeTolerance = 0.05;   // seconds between adjacent worker fragments
+    for (auto& piece : all) {
+        const Mjd piece_start = piece.profiles.meta.start_time;
+        const Mjd piece_end = piece_start.add_seconds(piece.profiles.meta.duration);
+        if (!merged.empty()) {
+            SubintResult& back = merged.back();
+            const Mjd back_end = back.profiles.meta.start_time.add_seconds(back.profiles.meta.duration);
+            const bool same_division = back.profiles.division == piece.profiles.division;
+            const double gap = (piece_start - back_end).in_seconds();
+            const bool adjacent = gap <= kMergeTolerance && gap >= -kMergeTolerance;
+            if (same_division && adjacent &&
+                back.profiles.sums.size() == piece.profiles.sums.size() &&
+                back.profiles.hits.size() == piece.profiles.hits.size()) {
+                for (std::size_t i = 0; i < back.profiles.sums.size(); ++i)
+                    back.profiles.sums[i] += piece.profiles.sums[i];
+                for (std::size_t i = 0; i < back.profiles.hits.size(); ++i)
+                    back.profiles.hits[i] += piece.profiles.hits[i];
+                back.profiles.meta.duration += piece.profiles.meta.duration;
+                back.profiles.meta.samples += piece.profiles.meta.samples;
+                continue;
+            }
+        }
+        merged.push_back(std::move(piece));
+    }
+    if (model_fold != nullptr) {
+        for (auto& subint : merged) {
+            model_fold->restamp(subint.profiles);
+        }
+    }
+    all = std::move(merged);
 
     if (options_.verbose)
         std::fprintf(stderr, "psrfold: parallel: collected %zu sub-integrations\n", all.size());

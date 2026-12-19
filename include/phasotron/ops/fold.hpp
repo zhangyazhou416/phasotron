@@ -16,6 +16,9 @@ struct Profiles {
     std::vector<float> sums;          // [pol][chan][bin][dim]: one period of integrated samples.
     std::vector<std::uint32_t> hits;  // [pol][chan][bin]: samples folded into each bin.
     FoldMeta meta;
+    //! Sub-integration number in the folding schedule.  Workers that fold disjoint sample ranges
+    //! share the same number for pieces of one sub-integration, so ParallelRuntime can merge them.
+    std::uint64_t division = 0;
 };
 
 //! `profiles` as a Folded signal: one sub-integration, one sample per phase bin. The signal
@@ -60,6 +63,11 @@ public:
     void accumulate(const Signal& in) override;
     void reset() override;
     void finish() override;
+
+    //! Recompute the timing metadata (epoch, period, archive_start) of a profile from its
+    //! start_time and duration, using this node's phase model.  Used after merging pieces of
+    //! one sub-integration folded by different parallel workers.
+    void restamp(Profiles& profiles) const;
 
     //! The sub-integrations so far. They are kept only while nothing receives them as they
     //! complete; from then on see the sink nodes downstream.

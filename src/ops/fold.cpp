@@ -225,10 +225,8 @@ void Fold::integrate(const Signal& in, std::uint64_t first, std::uint64_t last) 
     span_end_ = last;
 }
 
-void Fold::deliver() {
-    FoldMeta& meta = current_.meta;
-    meta.duration = static_cast<double>(folded_) / rate_;
-    meta.samples = span_end_ - division_start_;
+void Fold::restamp(Profiles& profiles) const {
+    FoldMeta& meta = profiles.meta;
     // A sub-integration is stamped with the middle of the time its valid samples cover, moved
     // back to the start of bin zero, as dspsr's Archiver stamps an archive. dspsr takes the
     // middle of the whole span, which differs when samples at an edge of it are invalid; an
@@ -241,10 +239,18 @@ void Fold::deliver() {
     meta.reference_phase = model_.reference_phase();
     // An archive begins at the start of the sub-integration, moved back to a start of pulse
     // phase zero when a predictor gives the phase, as dspsr's Archiver does.
-    meta.archive_start = time_of(division_start_);
+    meta.archive_start = meta.start_time;
     if (model_.has_predictor()) {
         meta.archive_start = model_.iphase(model_.phase(meta.archive_start).floor());
     }
+}
+
+void Fold::deliver() {
+    FoldMeta& meta = current_.meta;
+    meta.duration = static_cast<double>(folded_) / rate_;
+    meta.samples = span_end_ - division_start_;
+    current_.division = division_;
+    restamp(current_);
     if (emitting()) {
         observation_.rate_hz = static_cast<double>(nbin_) / meta.period;
         emit(as_signal(current_, observation_, view_));

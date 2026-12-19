@@ -261,15 +261,21 @@ void Runtime::run(Source& source, std::uint64_t sample_begin, std::uint64_t samp
     const std::uint64_t total = source.total_samples();
     const std::uint64_t end = total == 0 ? sample_end : std::min(sample_end, total);
 
-    for (std::uint64_t seq = sample_begin / span;; ++seq) {
-        const std::uint64_t begin = seq * span;
-        if (begin >= end) break;
+    // This worker's range is a stream of its own: every stage counter starts at zero, so the
+    // source window is re-based to zero while the epoch keeps the absolute time of the first
+    // sample of the range.  That keeps phase models and sub-integration boundaries global,
+    // and avoids the overlap that reading from the enclosing job boundary would cause.
+    std::uint64_t offset = 0;
+    for (std::uint64_t at = sample_begin; at < end;) {
+        const std::uint64_t count = std::min(span, end - at);
         Signal head;
         head.type = source.info();
         head.observation = &source.observation();
-        const std::uint64_t count = std::min(span, end - begin);
-        if (!source.read(begin, count, head)) break;
+        if (!source.read(at, count, head)) break;
+        head.window = Window{offset, offset + count};
         run_job(head);
+        at += count;
+        offset += count;
     }
     for (auto& stage : plan_.stages()) {
         stage.node->finish();

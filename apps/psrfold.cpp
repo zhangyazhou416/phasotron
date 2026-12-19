@@ -13,10 +13,12 @@
 #include "phasotron/pipeline/runtime.hpp"
 
 #include <CLI/CLI.hpp>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -38,6 +40,47 @@ std::string command_line(int argc, char** argv) {
         cmd += argv[i];
     }
     return cmd;
+}
+
+//! Rewrite dspsr-style single-dash long options to CLI11's double-dash form.
+//!
+//! dspsr uses getopt_long_only, so options such as -cepoch, -threads and -Lmin are accepted with
+//! one dash, and unique prefixes work too.  CLI11 would read -cepoch as the short option -c with
+//! the value "epoch".  Before parsing, any token of the form -name (name length >= 2) whose
+//! name is a unique prefix of one of our long option names becomes --name, preserving =value.
+std::vector<std::string> rewrite_single_dash_long_options(int argc, char** argv) {
+    static const char* const kLongNames[] = {
+        "bandwidth", "frequency", "telescope", "name", "MJD", "offset", "format", "seek",
+        "nbin", "predictor", "cepoch", "Lepoch", "Lmin", "turns", "single-pulse",
+        "fractional", "single-archive", "t-taper", "fourth", "output", "no-overwrite",
+        "float32", "threads", "cuda", "cpu", "minram", "flow", "print-plan", "list-nodes",
+        "version", "help"};
+    // CLI11's vector overload expects the arguments in reverse order, without the program name.
+    std::vector<std::string> args;
+    args.reserve(argc > 1 ? static_cast<std::size_t>(argc - 1) : 0);
+    for (int i = argc - 1; i >= 1; --i) {
+        std::string arg = argv[i];
+        if (arg.size() > 2 && arg[0] == '-' && arg[1] != '-') {
+            const std::size_t equals = arg.find('=');
+            const std::string name = arg.substr(1, equals == std::string::npos ? std::string::npos : equals - 1);
+            int matches = 0;
+            for (const char* candidate : kLongNames) {
+                const std::string text(candidate);
+                if (text == name) {
+                    matches = 1;
+                    break;
+                }
+                if (text.compare(0, name.size(), name) == 0 && name.size() >= 2) {
+                    ++matches;
+                }
+            }
+            if (matches == 1) {
+                arg.insert(arg.begin(), '-');
+            }
+        }
+        args.push_back(std::move(arg));
+    }
+    return args;
 }
 
 std::string default_output(const phasotron::Observation& obs) {
@@ -149,7 +192,8 @@ int main(int argc, char** argv) {
     app.add_option("--t-taper", taper, "Window each FFT block: hanning, welch, bartlett, top_hat")
         ->group("Dispersion removal");
     bool interchan{false};
-    app.add_flag("-K", interchan, "Remove inter-channel dispersion delays")
+    app.add_flag("-K", interchan,
+                 "Remove inter-channel dispersion delays (automatic with -F and -D)")
         ->group("Dispersion removal");
 
     // Detection
@@ -200,7 +244,11 @@ int main(int argc, char** argv) {
     app.add_flag("-V", very_verbose, "Very verbose");
 
     // ---- Parse ----
-    CLI11_PARSE(app, argc, argv);
+    try {
+        app.parse(rewrite_single_dash_long_options(argc, argv));
+    } catch (const CLI::ParseError& error) {
+        return app.exit(error);
+    }
 
     // ---- Mode: list nodes ----
     if (list_nodes) {
@@ -257,6 +305,9 @@ int main(int argc, char** argv) {
         if (!flow_text.empty()) {
             flow = phasotron::parse_flow(flow_text);
         } else {
+            // Parse -D.  If the input is already detected its phases are gone, so coherent
+            // dedispersion is impossible; with -K the DM is still used for the integer
+            // inter-channel sample delays (incoherent dedispersion).
             double dm = 0.0;
             if (!dispersion.empty()) {
                 std::size_t used = 0;
@@ -271,10 +322,10 @@ int main(int argc, char** argv) {
                                  "psrfold: -D %s: coherent dedispersion skipped (detected data); "
                                  "DM used for inter-channel delay (-K) only\n",
                                  dispersion.c_str());
-                    // Don't add dedisperse nodes below; only sample_delay.
-                    dm = 0.0;  // Prevents dedisperse flow.add from triggering.
                 }
             }
+            // Coherent dedispersion only makes sense on voltages with a non-zero DM.
+            const bool coherent = dm != 0.0 && !phasotron::is_detected(obs.state);
 
             std::string channels;
             bool dedisperse_first = false, dedisperse_inside = false;
@@ -297,18 +348,28 @@ int main(int argc, char** argv) {
             if (!taper.empty() && filterbank.empty())
                 throw Error(ErrorCode::InvalidArgument, "-t-taper goes with -F");
 
-            if (dm != 0.0 && dedisperse_first) flow.add("dedisperse", Params{{"dm", dispersion}});
+            if (coherent && dedisperse_first) flow.add("dedisperse", Params{{"dm", dispersion}});
             if (!channels.empty()) {
                 Params fb{{"n", channels}};
-                if (dm != 0.0 && dedisperse_inside) fb["dm"] = dispersion;
+                if (coherent && dedisperse_inside) fb["dm"] = dispersion;
                 if (!taper.empty()) fb["taper"] = taper;
                 flow.add("filterbank", std::move(fb));
             }
-            if (dm != 0.0 && !dedisperse_first && !dedisperse_inside)
+            if (coherent && !dedisperse_first && !dedisperse_inside)
                 flow.add("dedisperse", Params{{"dm", dispersion}});
 
-            // -K: inter-channel delay removal (incoherent), after dedispersion/filterbank.
-            if (interchan) {
+            // dspsr's -K removes the integer inter-channel dispersion delays after the
+            // filterbank.  Its filterbank response only carries the phase within each channel,
+            // so with -F N:D (or a filterbank followed by -D) the channels stay mutually
+            // dispersed unless the sample delays are removed; therefore we turn -K on
+            // automatically in those cases.  With -F N:B dedispersion happens on the full band
+            // before splitting, so nothing is left to correct.  Giving -K explicitly adds the
+            // node once, never twice.
+            bool delay_channels = interchan;
+            if (!delay_channels && coherent && !channels.empty() && !dedisperse_first) {
+                delay_channels = true;
+            }
+            if (delay_channels) {
                 if (dm == 0.0) {
                     // Use DM from the file header when -D is not given.
                     dm = obs.dispersion_measure;

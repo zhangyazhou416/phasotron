@@ -89,6 +89,14 @@ target_link_libraries(test_nodes PRIVATE
 )
 add_test(NAME nodes COMMAND test_nodes)
 
+add_executable(test_sample_delay unit/test_sample_delay.cpp)
+target_include_directories(test_sample_delay PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
+target_link_libraries(test_sample_delay PRIVATE
+    phasotron::ops
+    phasotron_warnings
+)
+add_test(NAME sample_delay COMMAND test_sample_delay)
+
 add_executable(test_fold unit/test_fold.cpp)
 target_include_directories(test_fold PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit ${CFITSIO_INCLUDE_DIR})
 target_compile_definitions(test_fold PRIVATE
