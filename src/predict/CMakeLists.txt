@@ -4,6 +4,7 @@
 set(PHASOTRON_PREDICT_SOURCES
     phase_model.cpp
     polyco.cpp
+    t2predictor.cpp
 )
 
 add_library(phasotron_predict ${PHASOTRON_PREDICT_SOURCES})

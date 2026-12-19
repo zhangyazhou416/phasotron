@@ -9,6 +9,7 @@ set(PHASOTRON_OPS_SOURCES
     fold.cpp
     registry.cpp
     response.cpp
+    sample_delay.cpp
     unpack.cpp
     write.cpp
     write_sigproc.cpp

@@ -5,10 +5,12 @@
 #include "phasotron/ops/filterbank.hpp"
 #include "phasotron/ops/fold.hpp"
 #include "phasotron/ops/response.hpp"
+#include "phasotron/ops/sample_delay.hpp"
 #include "phasotron/ops/unpack.hpp"
 #include "phasotron/ops/write.hpp"
 #include "phasotron/ops/write_sigproc.hpp"
 #include "phasotron/predict/polyco.hpp"
+#include "phasotron/predict/t2predictor.hpp"
 
 #include <cmath>
 #include <limits>
@@ -33,8 +35,15 @@ PhaseModel fold_model(const Params& params, const std::string& id) {
     const double phase =
         params.count("phase") != 0 ? require_double(params, "phase", id) : 0.0;
     if (polyco) {
-        return PhaseModel::from_predictor(
-            std::make_shared<const Polyco>(Polyco::load(params.at("polyco"))), phase);
+        const std::string& path = params.at("polyco");
+        // Try Polyco first; if the file does not parse as one, try T2PREDICT.
+        try {
+            return PhaseModel::from_predictor(
+                std::make_shared<const Polyco>(Polyco::load(path)), phase);
+        } catch (const Error&) {
+            return PhaseModel::from_predictor(
+                std::make_shared<const T2Predictor>(T2Predictor::load(path)), phase);
+        }
     }
     const Mjd epoch = params.count("epoch") != 0 ? require_mjd(params, "epoch", id) : Mjd();
     return PhaseModel::fixed_period(require_double(params, "period", id), epoch, phase);
@@ -69,6 +78,9 @@ void register_builtin_nodes(NodeRegistry& registry) {
     // The filterbank of dspsr -F: each channel split into channels of its own. With dm, the
     // dedispersion is made inside the FFT of the filterbank, as dspsr's -F N:D makes it; nfft says
     // how many bins go to a channel then.
+    registry.add("sample_delay", [](const Params& params, const std::string& id) {
+        return std::unique_ptr<Node>(new SampleDelay(require_double(params, "dm", id), id));
+    });
     registry.add("filterbank", [](const Params& params, const std::string& id) {
         const std::uint64_t nchan = require_uint(params, "n", id);
         if (nchan > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {

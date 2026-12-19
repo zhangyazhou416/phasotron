@@ -136,3 +136,11 @@ target_link_libraries(test_sigproc PRIVATE
     phasotron_warnings
 )
 add_test(NAME sigproc COMMAND test_sigproc)
+
+add_executable(test_t2predict unit/test_t2predict.cpp)
+target_include_directories(test_t2predict PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)
+target_link_libraries(test_t2predict PRIVATE
+    phasotron::predict
+    phasotron_warnings
+)
+add_test(NAME t2predict COMMAND test_t2predict)

@@ -146,7 +146,9 @@ int main(int argc, char** argv) {
     std::string taper;
     app.add_option("--t-taper", taper, "Window each FFT block: hanning, welch, bartlett, top_hat")
         ->group("Dispersion removal");
-    // -K: handled below as option_function.
+    bool interchan{false};
+    app.add_flag("-K", interchan, "Remove inter-channel dispersion delays")
+        ->group("Dispersion removal");
 
     // Detection
     std::string detect_mode;
@@ -192,14 +194,6 @@ int main(int argc, char** argv) {
     bool verbose{false}, very_verbose{false};
     app.add_flag("-v", verbose, "Verbose");
     app.add_flag("-V", very_verbose, "Very verbose");
-
-    // ---- Hook: unimplemented options ----
-    app.add_option_function<std::string>(
-        "-K", [](const std::string&) {
-            throw CLI::ValidationError(
-                "-K: incoherent inter-channel dedispersion is not implemented yet");
-        }, "Incoherent inter-channel dedispersion — not implemented")
-        ->group("Dispersion removal");
 
     // ---- Parse ----
     CLI11_PARSE(app, argc, argv);
@@ -266,8 +260,18 @@ int main(int argc, char** argv) {
                 std::size_t used = 0;
                 dm = std::stod(dispersion, &used);
                 if (used != dispersion.size()) throw std::invalid_argument("trailing");
-                if (dm != 0.0 && phasotron::is_detected(obs.state))
-                    throw Error(ErrorCode::InvalidArgument, "-D needs voltages, got detected samples");
+                const bool detected = phasotron::is_detected(obs.state);
+                if (dm != 0.0 && detected && !interchan)
+                    throw Error(ErrorCode::InvalidArgument,
+                                "-D needs voltages to dedisperse coherently, got detected samples");
+                if (dm != 0.0 && detected && interchan) {
+                    std::fprintf(stderr,
+                                 "psrfold: -D %s: coherent dedispersion skipped (detected data); "
+                                 "DM used for inter-channel delay (-K) only\n",
+                                 dispersion.c_str());
+                    // Don't add dedisperse nodes below; only sample_delay.
+                    dm = 0.0;  // Prevents dedisperse flow.add from triggering.
+                }
             }
 
             std::string channels;
@@ -300,6 +304,19 @@ int main(int argc, char** argv) {
             }
             if (dm != 0.0 && !dedisperse_first && !dedisperse_inside)
                 flow.add("dedisperse", Params{{"dm", dispersion}});
+
+            // -K: inter-channel delay removal (incoherent), after dedispersion/filterbank.
+            if (interchan) {
+                if (dm == 0.0) {
+                    // Use DM from the file header when -D is not given.
+                    dm = obs.dispersion_measure;
+                    if (dm <= 0.0)
+                        throw Error(ErrorCode::InvalidArgument,
+                                    "-K needs a dispersion measure; give -D <dm> or a file that has one");
+                    dispersion = std::to_string(dm);
+                }
+                flow.add("sample_delay", Params{{"dm", dispersion}});
+            }
 
             Params fold_params{{"nbin", nbin}, {"subint", subint_length}};
             if (predictor_path.empty()) fold_params["period"] = period;
