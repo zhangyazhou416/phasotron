@@ -92,11 +92,12 @@ Contract Filterbank::contract(const SignalType& in, Observation& meta) const {
         throw TypeMismatch(Domain::Baseband, in, id_);
     }
     require_float(in, id_);
-    if (in.ndim != 2) {
+    if (in.ndim != 1 && in.ndim != 2) {
         throw Error(ErrorCode::NotImplemented,
                     id_ + ": input of " + std::to_string(in.ndim) +
-                        " values per sample is not supported yet; the filterbank needs complex voltages, two");
+                        " values per sample is not supported; the filterbank takes real (1) or complex (2) voltages");
     }
+    const bool nyquist = in.ndim == 1;
     if (nchan_ <= 0 || nchan_ % in.nchan != 0) {
         throw Error(ErrorCode::InvalidArgument,
                     id_ + ": n=" + std::to_string(nchan_) + " is not a positive multiple of the " +
@@ -200,6 +201,8 @@ Contract Filterbank::contract(const SignalType& in, Observation& meta) const {
     const std::uint64_t back = segments_back(kept, impulse_.total());
     Contract contract;
     contract.out = in;
+    // Nyquist real input → complex (analytic) output, two values per sample.
+    if (nyquist) contract.out.ndim = 2;
     contract.out.nchan = nchan_;
     contract.ratio = make_rational(kept, stride);
     contract.out.rate = in.rate * contract.ratio;

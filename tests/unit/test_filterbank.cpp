@@ -697,7 +697,7 @@ void test_refused() {
         CHECK(none.find("filterbank#1: n=0 is not a positive multiple") != std::string::npos);
     }
     {
-        // Powers cannot be split, and real voltages cannot yet.
+        // Powers cannot be split; real voltages (ndim=1, Nyquist) are now accepted.
         const Filterbank bank(8, "none", "filterbank#1");
         SignalType type;
         type.domain = phasotron::Domain::Detected;
@@ -707,11 +707,15 @@ void test_refused() {
         ErrorCode code = ErrorCode::InvalidState;
         CHECK(thrown([&] { static_cast<void>(bank.contract(type, meta)); }, &code)
                   .find("filterbank#1: needs Baseband input, got Detected") != std::string::npos);
-        code = ErrorCode::InvalidState;
+        // Nyquist (ndim=1) input: accepted, output becomes complex (ndim=2).
         type.domain = phasotron::Domain::Baseband;
-        CHECK(thrown([&] { static_cast<void>(bank.contract(type, meta)); }, &code)
-                  .find("needs complex voltages, two") != std::string::npos);
-        CHECK(code == ErrorCode::NotImplemented);
+        Observation baseband_meta;
+        baseband_meta.rate_hz = 800000.0;
+        baseband_meta.centre_frequency_mhz = 1382.0;
+        baseband_meta.bandwidth_mhz = -400.0;
+        const std::string ok = thrown(
+            [&] { static_cast<void>(bank.contract(type, baseband_meta)); }, &code);
+        CHECK(ok.empty());   // no error
     }
     {
         // Through the registry, where the planner says where it went wrong.

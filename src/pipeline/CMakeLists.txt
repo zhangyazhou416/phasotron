@@ -2,6 +2,7 @@
 
 set(PHASOTRON_PIPELINE_SOURCES
     flow.cpp
+    parallel_runtime.cpp
     plan.cpp
     runtime.cpp
 )

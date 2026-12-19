@@ -8,6 +8,7 @@
 #include "phasotron/ops/registry.hpp"
 #include "phasotron/pipeline/defaults.hpp"
 #include "phasotron/pipeline/flow.hpp"
+#include "phasotron/pipeline/parallel_runtime.hpp"
 #include "phasotron/pipeline/plan.hpp"
 #include "phasotron/pipeline/runtime.hpp"
 
@@ -25,6 +26,7 @@ using phasotron::Flow;
 using phasotron::NodeRegistry;
 using phasotron::Params;
 using phasotron::Plan;
+using phasotron::ParallelRuntime;
 using phasotron::Planner;
 using phasotron::Runtime;
 using phasotron::Source;
@@ -347,15 +349,24 @@ int main(int argc, char** argv) {
         Planner planner;
         phasotron::register_default_converters(planner);
         phasotron::register_default_fusions(planner);
-        Plan plan = planner.plan(flow, *source, nodes);
-        if (print_plan || verbose || very_verbose) std::printf("%s", plan.describe().c_str());
-        if (print_plan) return 0;
+        if (nthreads > 1) {
+            // Parallel mode: each worker opens its own Source, compiles its own Plan.
+            ParallelRuntime::Options popts;
+            popts.threads = nthreads;
+            popts.verbose = verbose;
+            ParallelRuntime pruntime(flow, nodes, popts);
+            pruntime.run(input_path);
+        } else {
+            Plan plan = planner.plan(flow, *source, nodes);
+            if (print_plan || verbose || very_verbose) std::printf("%s", plan.describe().c_str());
+            if (print_plan) return 0;
 
-        if (verbose) phasotron::log::set_level(phasotron::log::Level::Info);
-        if (very_verbose) phasotron::log::set_level(phasotron::log::Level::Debug);
+            if (verbose) phasotron::log::set_level(phasotron::log::Level::Info);
+            if (very_verbose) phasotron::log::set_level(phasotron::log::Level::Debug);
 
-        Runtime runtime(plan);
-        runtime.run(*source);
+            Runtime runtime(plan);
+            runtime.run(*source);
+        }
     } catch (const Error& error) {
         std::fprintf(stderr, "psrfold: %s\n", error.what());
         return 1;

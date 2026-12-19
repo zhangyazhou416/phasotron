@@ -255,6 +255,27 @@ void Runtime::run(Source& source) {
     }
 }
 
+void Runtime::run(Source& source, std::uint64_t sample_begin, std::uint64_t sample_end) {
+    connect_results();
+    const std::uint64_t span = plan_.job_span();
+    const std::uint64_t total = source.total_samples();
+    const std::uint64_t end = total == 0 ? sample_end : std::min(sample_end, total);
+
+    for (std::uint64_t seq = sample_begin / span;; ++seq) {
+        const std::uint64_t begin = seq * span;
+        if (begin >= end) break;
+        Signal head;
+        head.type = source.info();
+        head.observation = &source.observation();
+        const std::uint64_t count = std::min(span, end - begin);
+        if (!source.read(begin, count, head)) break;
+        run_job(head);
+    }
+    for (auto& stage : plan_.stages()) {
+        stage.node->finish();
+    }
+}
+
 void Runtime::run_job(const Signal& head) {
     // Every stage reads the output of its own upstream stage, so fan-outs need no special handling.
     std::vector<Signal> outputs(plan_.stages().size());
